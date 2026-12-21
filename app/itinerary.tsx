@@ -3,11 +3,12 @@
 import type { User } from "@supabase/supabase-js";
 import { ArrowUpRight, Bookmark, CalendarDays, GripVertical, House, MapPin, Menu, Pencil, Plus, Users, X } from "lucide-react";
 import Image from "next/image";
-import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createTrip, dateLabel, googleMapsUrl, initialWorkspace, movePlace, readWorkspace, reviseTrip, tripDates, tripStatus, type Place, type Trip, type TripDay, workspaceKey } from "./trip";
+import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createTrip, dateLabel, googleDirectionsUrl, googleMapsUrl, initialWorkspace, mapQuery, movePlace, readWorkspace, reviseTrip, tripDates, tripStatus, type Coordinates, type Place, type Trip, type TripDay, workspaceKey } from "./trip";
 import { hasMapsKey, loadGoogleLibrary } from "./google-maps";
-import { formatDistance, segmentKey, straightDistance, useRouteDistances, type Mode } from "./distances";
-import { PlaceSearch, type ResolvedPlace } from "./place-search";
+import { formatDistance, straightDistance, type Mode } from "./distances";
+import { PlaceSearch } from "./place-search";
+import { classifyPlace, placeCategoryLabel } from "./place-category";
 import { PlaceAddressField, type PlaceAddress } from "./place-address";
 import { TripMap } from "./trip-map";
 import { SwipeReveal } from "./swipe-reveal";
@@ -39,14 +40,6 @@ const navItems = [
 ] as const;
 const emptyDays: TripDay[] = [];
 const emptyPlaces: Place[] = [];
-
-function mapQuery(place: Place) {
-  return place.address ?? (place.custom && place.position ? `${place.position.lat},${place.position.lng}` : place.query);
-}
-
-function placeName(place: Place, resolved: Record<string, ResolvedPlace | null>) {
-  return (place.placeId && resolved[place.placeId]?.name) || place.name;
-}
 
 function revealCurrentTab(bar: HTMLDivElement | null) {
   const button = bar?.querySelector<HTMLElement>('[aria-current="date"]');
@@ -99,7 +92,7 @@ export function Itinerary({ user }: { user: User }) {
   const [savingTrip, setSavingTrip] = useState(false);
   const [sharingBusy, setSharingBusy] = useState(false);
   const [accountError, setAccountError] = useState("");
-  const [resolved, setResolved] = useState<Record<string, ResolvedPlace | null>>({});
+  const [locations, setLocations] = useState<Record<string, Coordinates | null>>({});
   const [placesQuotaReached, setPlacesQuotaReached] = useState(false);
   const [mode, setMode] = useState<Mode>("WALKING");
   const [swipedRow, setSwipedRow] = useState<string | null>(null);
@@ -146,9 +139,13 @@ export function Itinerary({ user }: { user: User }) {
 
   useEffect(() => {
     if (!hasMapsKey) return;
+    // Older trips may have a city ID but no saved map center.
+    const needsCity = view === "schedule" && !storedTrip?.center && !days.some((day) =>
+      day.places.some((place) => place.position || (place.placeId && locations[place.placeId]))
+    );
     const ids = new Set([
-      ...workspace.trips.map((item) => item.destinationId),
-      citySelection?.placeId,
+      needsCity ? storedTrip?.destinationId : undefined,
+      citySelection?.destination ? undefined : citySelection?.placeId,
     ]);
     for (const id of ids) {
       if (id && destinations[id] === undefined) {
@@ -159,7 +156,7 @@ export function Itinerary({ user }: { user: User }) {
         });
       }
     }
-  }, [workspace.trips, citySelection?.placeId, destinations]);
+  }, [view, storedTrip?.center, storedTrip?.destinationId, citySelection, destinations, days, locations]);
 
   useEffect(() => {
     if (view !== "home" && view !== "more" && !storedTrip) setView("home");
@@ -219,7 +216,7 @@ export function Itinerary({ user }: { user: User }) {
   }, [activeDay, compactSchedule, view]);
 
   const mapIsExpanded = expandedDay !== null && view === "schedule" && Boolean(storedTrip);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = expandedMap.current;
     if (!element) return;
     if (mapIsExpanded) {
@@ -258,26 +255,26 @@ export function Itinerary({ user }: { user: User }) {
   const bookmarked = saved.flatMap((id) => allPlaces.get(id) ?? []);
   const onItinerary = view === "schedule";
   const mappedPlaces = useMemo(() => mapPlaces.map((place) => {
-    const match = place.placeId ? resolved[place.placeId] : null;
-    return match ? { ...place, position: match.position ?? place.position, name: match.name || place.name } : place;
-  }), [mapPlaces, resolved]);
-  const routeDistances = useRouteDistances(currentPlaces, mode, hasMapsKey && onItinerary);
+    const position = !place.position && place.placeId ? locations[place.placeId] : null;
+    return position ? { ...place, position } : place;
+  }), [mapPlaces, locations]);
+  const mapCenter = trip?.center ?? days.flatMap((day) => day.places).find((place) => place.position)?.position;
 
   useEffect(() => {
     if (!onItinerary || !hasMapsKey || placesQuotaReached) return;
-    const missing = [...new Set([...currentPlaces, ...mapPlaces].flatMap(({ placeId }) =>
-      placeId && resolved[placeId] === undefined && !requestedPlaces.current.has(placeId) ? [placeId] : []
+    const missing = [...new Set(mapPlaces.flatMap(({ placeId, position }) =>
+      placeId && !position && locations[placeId] === undefined && !requestedPlaces.current.has(placeId) ? [placeId] : []
     ))];
     if (!missing.length) return;
     for (const id of missing) requestedPlaces.current.add(id);
 
-    void Promise.all(missing.map(async (id): Promise<[string, ResolvedPlace | null]> => {
+    void Promise.all(missing.map(async (id): Promise<[string, Coordinates | null]> => {
       try {
         const library = await loadGoogleLibrary("places");
         if (!library) return [id, null];
         const place = new library.Place({ id });
-        await place.fetchFields({ fields: ["displayName", "location", "primaryTypeDisplayName"] });
-        return [id, { name: place.displayName ?? "", position: place.location?.toJSON(), category: place.primaryTypeDisplayName ?? undefined }];
+        await place.fetchFields({ fields: ["location"] });
+        return [id, place.location?.toJSON() ?? null];
       } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "RESOURCE_EXHAUSTED") {
           setPlacesQuotaReached(true);
@@ -285,9 +282,9 @@ export function Itinerary({ user }: { user: User }) {
         return [id, null];
       }
     })).then((entries) => {
-      setResolved((previous) => ({ ...Object.fromEntries(entries), ...previous }));
+      setLocations((previous) => ({ ...previous, ...Object.fromEntries(entries) }));
     });
-  }, [onItinerary, currentPlaces, mapPlaces, resolved, placesQuotaReached]);
+  }, [onItinerary, mapPlaces, locations, placesQuotaReached]);
 
   function updateTrip(update: (current: Trip) => Trip) {
     setWorkspace((current) => ({
@@ -388,7 +385,7 @@ export function Itinerary({ user }: { user: User }) {
     setCitySelection(edit && storedTrip ? {
       placeId: storedTrip.destinationId,
       query: storedTrip.city,
-      destination: { city: storedTrip.city, country: storedTrip.country },
+      destination: { city: storedTrip.city, country: storedTrip.country, center: storedTrip.center },
     } : null);
     focusAfter.current = trigger;
     setEditor({ type: edit ? "edit-trip" : "trip" });
@@ -549,15 +546,32 @@ export function Itinerary({ user }: { user: User }) {
     const value = (field: string) => String(form.get(field) ?? "").trim();
     if (editor.type === "trip" || editor.type === "edit-trip") {
       const name = value("name");
-      if (!name || !citySelection) {
-        setFormError("여행 이름을 쓰고 목적지 도시를 선택해 주세요.");
+      const manualCity = value("destination-city");
+      const manualCountry = value("destination-country");
+      const city = hasMapsKey ? citySelection?.query : manualCity;
+      if (!name || !city) {
+        setFormError(hasMapsKey ? "여행 이름을 쓰고 목적지 도시를 선택해 주세요." : "여행 이름과 목적지 도시를 입력해 주세요.");
         return;
+      }
+      const selection = hasMapsKey || (citySelection?.query === manualCity && citySelection.destination?.country === manualCountry)
+        ? citySelection : null;
+      let destination = (selection?.placeId ? destinations[selection.placeId] : undefined) ?? selection?.destination;
+      if (hasMapsKey && selection?.placeId && !destination) {
+        setSavingTrip(true);
+        try {
+          destination = await resolveDestination(selection.placeId);
+        } catch {
+          setFormError("Google 지도에서 도시 정보를 가져오지 못했어요. 잠시 후 다시 시도해 주세요.");
+          return;
+        } finally {
+          setSavingTrip(false);
+        }
       }
       const fields = {
         name,
-        country: citySelection.destination?.country ?? "",
-        city: citySelection.query,
-        destinationId: citySelection.placeId,
+        country: hasMapsKey ? destination?.country ?? "" : manualCountry,
+        city,
+        destinationId: selection?.placeId,
         start: value("start"), end: value("end"),
       };
       if (editor.type === "edit-trip" && !storedTrip) return;
@@ -595,40 +609,50 @@ export function Itinerary({ user }: { user: User }) {
     if (editor.type === "memo") {
       const memo = value("memo");
       setDays((current) => current.map((day) => ({
-        ...day, places: day.places.map((place) => place.id === editor.id ? { ...place, memo, note: "" } : place),
+        ...day, places: day.places.map((place) => {
+          if (place.id !== editor.id) return place;
+          const revised = { ...place, memo, note: "" };
+          return { ...revised, category: classifyPlace(revised) };
+        }),
       })));
       setEditor(null);
       setAnnouncement(memo ? "장소 메모를 저장했어요." : "장소 메모를 지웠어요.");
       return;
     }
-    if (!placeAddress && (editor.type === "add" || value("address"))) {
+    if (hasMapsKey && !placeAddress && (editor.type === "add" || value("address"))) {
       setFormError("Google Maps 검색 결과에서 주소를 선택해 주세요.");
       return;
     }
+    const address = hasMapsKey ? placeAddress?.address : value("address") || undefined;
     if (editor.type === "details") {
       setDays((current) => current.map((day) => ({
         ...day, places: day.places.map((place) => place.id === editor.id
           ? {
             ...place, time: value("time"),
-            ...(placeAddress && !place.placeId ? { ...placeAddress, query: placeAddress.address } : {}),
+            ...(!place.placeId && (placeAddress || !hasMapsKey)
+              ? { address,
+                  position: hasMapsKey ? placeAddress?.position : place.address === address ? place.position : undefined,
+                  query: address || [place.name, trip?.city, trip?.country].filter(Boolean).join(", ") }
+              : {}),
           } : place),
       })));
       setEditor(null);
       return;
     }
     const name = value("place");
-    if (!name || !trip || !placeAddress) return;
+    if (!name || !trip) return;
     const place: Place = {
       id: crypto.randomUUID(),
       name,
       time: value("time"),
       note: "",
       memo: value("memo"),
-      ...placeAddress,
-      query: placeAddress.address,
+      address,
+      position: placeAddress?.position,
+      query: address || [name, trip.city, trip.country].filter(Boolean).join(", "),
       custom: true,
     };
-    appendPlace(editor.day, place, true);
+    appendPlace(editor.day, { ...place, category: classifyPlace(place) }, true);
   }
 
   function toggleSaved(id: string) {
@@ -681,7 +705,7 @@ export function Itinerary({ user }: { user: User }) {
     return (
       <div className="place-actions">
         <a className="text-action" href={googleMapsUrl(mapQuery(place), false, place.placeId)} target="_blank" rel="noopener noreferrer"
-          aria-label={`${placeName(place, resolved)} Google Maps에서 열기`}>
+          aria-label={`${place.name} Google Maps에서 열기`}>
           <MapPin size={16} aria-hidden="true" />
           <span>지도</span>
         </a>
@@ -690,22 +714,16 @@ export function Itinerary({ user }: { user: User }) {
   }
 
   function segment(from: Place, to: Place) {
-    const actual = routeDistances[segmentKey(from, to, mode)];
-    const locate = (place: Place) => place.position ?? (place.placeId ? resolved[place.placeId]?.position : undefined);
-    const straight = straightDistance(locate(from), locate(to));
-    const distance = actual ?? straight;
-    const directions = new URL(googleMapsUrl(mapQuery(to), true, to.placeId));
-    directions.searchParams.set("origin", mapQuery(from));
-    if (from.placeId) directions.searchParams.set("origin_place_id", from.placeId);
-    directions.searchParams.set("travelmode", mode === "WALKING" ? "walking" : "driving");
-    const label = actual != null ? (mode === "WALKING" ? "도보" : "자동차") : "직선";
+    const locate = (place: Place) => place.position ?? (place.placeId ? locations[place.placeId] ?? undefined : undefined);
+    const distance = straightDistance(locate(from), locate(to));
+    const directions = googleDirectionsUrl(from, to, mode === "WALKING" ? "walking" : "driving");
     const distanceText = distance === null ? null : formatDistance(distance);
     return (
       <div className="schedule-segment">
-        <a href={directions.toString()} target="_blank" rel="noopener noreferrer" className="text-action segment-distance"
-          aria-label={`${from.name}에서 ${to.name}까지 ${distanceText ? `${label} ${distanceText}` : "거리 확인"} · Google Maps 길찾기`}>
+        <a href={directions} target="_blank" rel="noopener noreferrer" className="text-action segment-distance"
+          aria-label={`${from.name}에서 ${to.name}까지 ${distanceText ? `직선 ${distanceText}` : "거리 확인"} · Google Maps 길찾기`}>
           <strong className="segment-value">{distanceText ?? "–"}</strong>
-          {(!distanceText || actual != null) && <span className="segment-kind">{distanceText ? label : "거리 확인"}</span>}
+          {!distanceText && <span className="segment-kind">거리 확인</span>}
         </a>
       </div>
     );
@@ -793,7 +811,7 @@ export function Itinerary({ user }: { user: User }) {
             <h2 id="saved-title">저장한 장소</h2>
             {bookmarked.length ? bookmarked.map((place) => (
               <article className="saved-row" key={place.id}>
-                <div><strong>{placeName(place, resolved)}</strong><p>{place.memo ?? place.note}</p></div>
+                <div><strong>{place.name}</strong><p>{placeCategoryLabel(place)}</p>{(place.memo ?? place.note) && <p>{place.memo ?? place.note}</p>}</div>
                 {placeLinks(place)}
                 <button className="icon-button" aria-label={`${place.name} 저장 해제`} onClick={() => toggleSaved(place.id)}>
                   <Bookmark size={18} fill="currentColor" aria-hidden="true" />
@@ -816,13 +834,34 @@ export function Itinerary({ user }: { user: User }) {
               <aside className="map-panel" aria-label="여행 지도">
                 <div className="map-header">
                   <h2>일정 지도</h2>
-                  <button className="text-action" type="button" aria-haspopup="dialog" onClick={() => setExpandedDay(currentDay.id)}>
+                  {hasMapsKey && <button className="text-action" type="button" aria-haspopup="dialog" onClick={() => setExpandedDay(currentDay.id)}>
                     지도 크게 보기
-                  </button>
+                  </button>}
                 </div>
-                {mapIsExpanded ? <div className="map-surface" aria-hidden="true" />
-                  : <TripMap key={trip.id} places={mappedPlaces} selected={visiblePlace} focusPlace={mapFocus} onSelect={selectPin}
-                    city={trip.city} country={trip.country} center={trip.center} />}
+                {mapIsExpanded && <div className="map-surface" aria-hidden="true" />}
+                <dialog ref={expandedMap} className={mapIsExpanded ? "expanded-map" : "inline-map"}
+                  role={mapIsExpanded ? undefined : "presentation"} aria-label={mapIsExpanded ? "전체화면 일정 지도" : undefined}
+                  onCancel={(event) => { event.preventDefault(); closeExpandedMap(); }}>
+                  {mapIsExpanded && (
+                    <div className="expanded-map-bar">
+                      <div className="day-tabs" ref={expandedTabs} role="group" aria-label="지도 날짜 선택">
+                        {days.map((day, i) => (
+                          <button type="button" key={day.id} aria-current={day.id === mapDay?.id ? "date" : undefined}
+                            onClick={() => { setExpandedDay(day.id); setActivePlace(null); }}>
+                            <strong>Day {i + 1}</strong>
+                          </button>
+                        ))}
+                      </div>
+                      <button className="icon-button" type="button" aria-label="지도 닫기" autoFocus onClick={closeExpandedMap}>
+                        <X size={21} aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                  <TripMap places={mappedPlaces} selected={mapIsExpanded ? activePlace : visiblePlace}
+                    focusPlace={mapIsExpanded ? null : mapFocus} onSelect={mapIsExpanded ? setActivePlace : selectPin}
+                    city={trip.city} country={trip.country} center={mapCenter} expanded={mapIsExpanded}
+                    travelMode={mode === "WALKING" ? "walking" : "driving"} />
+                </dialog>
                 <div className="map-caption">
                   <span className="map-caption-label"><span className="route-key" /> 방문 순서</span>
                   <label><span className="sr-only">이동 수단</span>
@@ -834,8 +873,8 @@ export function Itinerary({ user }: { user: User }) {
               </aside>
             </div>
             <div className="days">
-                {placesQuotaReached && days.some((day) => day.places.some(({ placeId }) => placeId && resolved[placeId] == null)) && (
-                  <p className="storage-notice" role="status">Google 지도 조회 한도에 도달해 일부 장소 분류를 표시할 수 없어요.</p>
+                {placesQuotaReached && days.some((day) => day.places.some(({ placeId, position }) => placeId && !position && !locations[placeId])) && (
+                  <p className="storage-notice" role="status">Google 지도 조회 한도에 도달해 일부 장소 위치를 표시할 수 없어요.</p>
                 )}
                 {displayedDays.map((day, i) => (
                     <section className="day-section" key={day.id} id={day.id} data-order-day={day.id} aria-labelledby={`heading-${day.id}`}>
@@ -866,10 +905,8 @@ export function Itinerary({ user }: { user: User }) {
                                 }}>
                                 <span className="place-marker"><span className="place-number">{order + 1}</span>
                                   {place.time && <time className="place-time">{place.time}</time>}</span>
-                                <span className="place-copy"><strong>{placeName(place, resolved)}</strong>
-                                  {place.placeId && resolved[place.placeId]?.category
-                                    ? <small title="Google Maps 장소 분류">{resolved[place.placeId]?.category}</small>
-                                    : place.custom && <small>내 장소</small>}</span>
+                                <span className="place-copy"><strong>{place.name}</strong>
+                                  <small>{placeCategoryLabel(place)}</small></span>
                               </button>
                               {placeLinks(place)}
                               <button id={`move-${place.id}`} className="icon-button drag-button" type="button"
@@ -920,7 +957,7 @@ export function Itinerary({ user }: { user: User }) {
                         <h3>{dateLabel(day.id, true)}</h3>
                         {day.places.map((place) => (
                           <div key={place.id} className="archive-row">
-                            <span>{placeName(place, resolved)}</span>
+                            <span>{place.name}</span>
                             <button id={`move-${place.id}`} type="button" className="text-action"
                               onClick={() => applyMove(place.id, currentDay.id, currentDay.places.length)}>일정으로 이동</button>
                           </div>
@@ -961,8 +998,8 @@ export function Itinerary({ user }: { user: User }) {
         <div className="drag-preview" aria-hidden="true" style={{ left: dragged.left, top: dragged.y - dragged.offsetY, width: dragged.width }}>
           <span className="place-marker"><span className="place-number">{(draggedNumber ?? 0) + 1}</span>
             {draggedPlace.time && <time className="place-time">{draggedPlace.time}</time>}</span>
-          <span className="place-copy"><strong>{placeName(draggedPlace, resolved)}</strong>
-            <small>{(draggedPlace.placeId && resolved[draggedPlace.placeId]?.category) || (draggedPlace.custom ? "내 장소" : "")}</small>
+          <span className="place-copy"><strong>{draggedPlace.name}</strong>
+            <small>{placeCategoryLabel(draggedPlace)}</small>
           </span>
           <GripVertical size={19} />
         </div>
@@ -976,42 +1013,14 @@ export function Itinerary({ user }: { user: User }) {
         ))}
       </nav>
 
-      <dialog ref={expandedMap} className="expanded-map" aria-label="전체화면 일정 지도" onCancel={(event) => {
-        event.preventDefault();
-        closeExpandedMap();
-      }}>
-        {mapIsExpanded && trip && (
-          <>
-            <div className="expanded-map-bar">
-              <div className="day-tabs" ref={expandedTabs} role="group" aria-label="지도 날짜 선택">
-                {days.map((day, i) => (
-                  <button type="button" key={day.id} aria-current={day.id === mapDay?.id ? "date" : undefined}
-                    onClick={() => { setExpandedDay(day.id); setActivePlace(null); }}>
-                    <strong>Day {i + 1}</strong>
-                  </button>
-                ))}
-              </div>
-              <button className="icon-button" type="button" aria-label="지도 닫기" autoFocus onClick={closeExpandedMap}>
-                <X size={21} aria-hidden="true" />
-              </button>
-            </div>
-            <TripMap places={mappedPlaces} selected={activePlace} onSelect={setActivePlace}
-              city={trip.city} country={trip.country} center={trip.center} expanded />
-          </>
-        )}
-      </dialog>
-
       <dialog className={`schedule-dialog ${editor?.type === "search" ? "search-dialog" : ""}`} aria-labelledby="dialog-title" ref={dialog} onCancel={(event) => { event.preventDefault(); closeDialog(); }}>
         {editor?.type === "search" && trip ? (
           <PlaceSearch trip={trip} onClose={() => setEditor(null)} onRemember={rememberSearch} onForget={forgetSearch} onManual={(name) => {
             setFormError("");
             setPlaceAddress(null);
             setEditor({ type: "add", day: editor.day, name });
-          }} onAdd={(place, details) => {
-            if (place.placeId && details) {
-              const id = place.placeId;
-              setResolved((previous) => ({ ...previous, [id]: details }));
-            }
+          }} onAdd={(place) => {
+            if (place.placeId && !place.position) requestedPlaces.current.add(place.placeId);
             appendPlace(editor.day, place);
           }} />
         ) : editor?.type === "share" || editor?.type === "join" ? (
@@ -1063,6 +1072,7 @@ export function Itinerary({ user }: { user: User }) {
                 <label>여행 이름<input name="name" required maxLength={80} placeholder="예: 도쿄 주말 여행" defaultValue={editor.type === "edit-trip" ? trip?.name : undefined} autoFocus /></label>
                 <TripDestination key={editor.type}
                   initialCity={editor.type === "edit-trip" ? trip?.city : ""}
+                  initialCountry={editor.type === "edit-trip" ? trip?.country : ""}
                   selection={citySelection?.placeId
                     ? { ...citySelection, destination: destinations[citySelection.placeId] ?? citySelection.destination }
                     : citySelection}
@@ -1097,7 +1107,7 @@ export function Itinerary({ user }: { user: User }) {
                 <p>{editingPlace?.name}</p>
                 <DateTimeField key={editor.id} label="시작 시간 (선택)" type="time" name="time" initialValue={editingPlace?.time} />
                 {editingPlace && !editingPlace.placeId && <PlaceAddressField key={editingPlace.id}
-                  center={trip?.center} selected={placeAddress} onSelect={setPlaceAddress} />}
+                  center={trip?.center} initialAddress={editingPlace.address} selected={placeAddress} onSelect={setPlaceAddress} />}
                 {formError && <p className="muted" role="alert">{formError}</p>}
               </div>
             ) : null}

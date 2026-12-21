@@ -8,9 +8,10 @@ import type { Coordinates } from "./trip";
 
 export type PlaceAddress = { address: string; position: Coordinates };
 
-export function PlaceAddressField({ center, selected, onSelect }: {
+export function PlaceAddressField({ center, selected, initialAddress, onSelect }: {
   center?: Coordinates;
   selected: PlaceAddress | null;
+  initialAddress?: string;
   onSelect: (address: PlaceAddress | null) => void;
 }) {
   const id = useId();
@@ -42,14 +43,18 @@ export function PlaceAddressField({ center, selected, onSelect }: {
     }
   }
 
+  if (!hasMapsKey) return (
+    <label>주소 (선택)<input name="address" maxLength={200} defaultValue={initialAddress ?? selected?.address} /></label>
+  );
+
   if (selected) return (
     <div className="selected-destination">
       <div><small>주소</small><strong>{selected.address}</strong></div>
-      {hasMapsKey && <button className="text-action" type="button" onClick={() => {
+      <button className="text-action" type="button" onClick={() => {
         setQuery(selected.address);
         clear();
         onSelect(null);
-      }}>주소 변경</button>}
+      }}>주소 변경</button>
     </div>
   );
 
@@ -59,7 +64,7 @@ export function PlaceAddressField({ center, selected, onSelect }: {
       <div className="place-search-input destination-input">
         <Search size={17} aria-hidden="true" />
         <input id={id} name="address" type="search" placeholder="Google Maps에서 주소 검색"
-          value={query} maxLength={200} disabled={!hasMapsKey}
+          value={query} maxLength={200}
           onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }}
           onChange={(event) => {
             selectionRequest.current += 1;
@@ -68,8 +73,7 @@ export function PlaceAddressField({ center, selected, onSelect }: {
             setQuery(event.target.value);
           }} />
       </div>
-      {!hasMapsKey ? <p className="muted">주소 검색에는 Google Maps 연결이 필요해요.</p>
-        : pending ? <p className="muted" role="status">위치를 확인하고 있어요.</p>
+      {pending ? <p className="muted" role="status">위치를 확인하고 있어요.</p>
         : term.length >= 2 && (
           <div className="search-results destination-results">
             {failed && <p className="muted" role="status">이 위치를 확인하지 못했어요. 주소를 다시 선택해 주세요.</p>}

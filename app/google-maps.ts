@@ -1,6 +1,8 @@
 import { importLibrary, setOptions } from "@googlemaps/js-api-loader";
 
-const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
+const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_ENABLED === "true"
+  ? process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
+  : undefined;
 export const hasMapsKey = Boolean(apiKey);
 let initialized = false;
 

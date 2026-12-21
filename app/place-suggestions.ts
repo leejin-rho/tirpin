@@ -4,12 +4,16 @@ import { useEffect, useRef, useState } from "react";
 import { hasMapsKey, loadGoogleLibrary } from "./google-maps";
 import type { Coordinates } from "./trip";
 
-export function usePlaceSuggestions(term: string, center: Coordinates | undefined, enabled: boolean) {
-  const [lookup, setLookup] = useState<{ term: string; predictions: google.maps.places.PlacePrediction[]; failed: boolean }>();
+export function usePlaceSuggestions(term: string, center: Coordinates | undefined, enabled: boolean, citiesOnly = false) {
+  const [lookup, setLookup] = useState<{ key: string; predictions: google.maps.places.PlacePrediction[]; failed: boolean }>();
   const token = useRef<google.maps.places.AutocompleteSessionToken>(null);
+  const lat = center?.lat;
+  const lng = center?.lng;
+  const key = JSON.stringify([term, lat, lng, citiesOnly]);
+  const matches = lookup?.key === key ? lookup : undefined;
 
   useEffect(() => {
-    if (!enabled || !hasMapsKey || term.length < 2) return;
+    if (!enabled || !hasMapsKey || term.length < 2 || matches) return;
     let current = true;
     const timer = window.setTimeout(async () => {
       try {
@@ -18,24 +22,25 @@ export function usePlaceSuggestions(term: string, center: Coordinates | undefine
         token.current ??= new places.AutocompleteSessionToken();
         const { suggestions } = await places.AutocompleteSuggestion.fetchAutocompleteSuggestions({
           input: term, sessionToken: token.current,
-          locationBias: center ? { center, radius: 30_000 } : undefined,
+          locationBias: lat !== undefined && lng !== undefined ? { center: { lat, lng }, radius: 30_000 } : undefined,
+          includedPrimaryTypes: citiesOnly ? ["(cities)"] : undefined,
         });
         if (current) {
           const predictions = suggestions.flatMap(({ placePrediction }) => placePrediction ? [placePrediction] : []);
-          setLookup({ term, predictions, failed: false });
+          setLookup({ key, predictions, failed: false });
         }
       } catch {
-        if (current) setLookup({ term, predictions: [], failed: true });
+        if (current) setLookup({ key, predictions: [], failed: true });
       }
-    }, 330);
+    }, 500);
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [center, enabled, term]);
+  }, [citiesOnly, enabled, key, lat, lng, matches, term]);
 
   return {
-    matches: lookup?.term === term ? lookup : undefined,
+    matches,
     clear: () => { token.current = null; setLookup(undefined); },
     finish: () => { token.current = null; },
   };

@@ -1,3 +1,5 @@
+import type { PlaceCategory } from "./place-category";
+
 export type Coordinates = { lat: number; lng: number };
 
 export type Place = {
@@ -6,6 +8,8 @@ export type Place = {
   time: string;
   note: string;
   memo?: string;
+  category?: PlaceCategory;
+  searchCategory?: PlaceCategory;
   placeId?: string;
   custom?: boolean;
   address?: string;
@@ -28,6 +32,24 @@ export function googleMapsUrl(query: string, directions = false, placeId?: strin
 
   if (placeId) params.set(directions ? "destination_place_id" : "query_place_id", placeId);
   return `https://www.google.com/maps/${directions ? "dir" : "search"}/?${params}`;
+}
+
+export function mapQuery(place: Place) {
+  return place.address ?? (place.custom && place.position ? `${place.position.lat},${place.position.lng}` : place.query);
+}
+
+export function googleDirectionsUrl(from: Place, to: Place, travelMode: "walking" | "driving", waypoints: Place[] = []) {
+  const url = new URL(googleMapsUrl(mapQuery(to), true, to.placeId));
+  url.searchParams.set("origin", mapQuery(from));
+  if (from.placeId) url.searchParams.set("origin_place_id", from.placeId);
+  url.searchParams.set("travelmode", travelMode);
+  if (waypoints.length) {
+    url.searchParams.set("waypoints", waypoints.map(mapQuery).join("|"));
+    if (waypoints.every(({ placeId }) => placeId)) {
+      url.searchParams.set("waypoint_place_ids", waypoints.map(({ placeId }) => placeId).join("|"));
+    }
+  }
+  return url.toString();
 }
 
 export function movePlace(days: TripDay[], id: string, targetDay: string, position: number) {

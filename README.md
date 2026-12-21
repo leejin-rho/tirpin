@@ -17,10 +17,15 @@ npm run dev
 
 ## 내장 지도 설정
 
-`.env.example`을 `.env.local`로 복사하고 Maps JavaScript API가 사용 설정된 브라우저용 키를 `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`에 입력한다. 운영 환경에서는 허용 웹사이트 및 API를 제한하고, `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID`에 운영용 지도 ID를 설정한다. 개발 시 지도 ID를 비우면 Google의 데모 ID를 사용한다.
+`NEXT_PUBLIC_GOOGLE_MAPS_ENABLED`의 기본값은 `false`다. 이 상태에서는 기존 브라우저 키가 설정되어 있어도 앱에서 Google Maps Platform API를 부르지 않는다. 목적지와 주소를 입력할 수 있고 장소·하루 동선 링크는 [Google Maps에서 연다](https://developers.google.com/maps/documentation/urls/get-started#terms-and-policies). 저장된 좌표가 있으면 직선 거리를 앱에서 계산한다.
 
-키 없이도 일정 편집과 장소별 Google Maps 링크를 사용할 수 있다. 키가 있으면 설정된 좌표에 Tripin 핀을 표시한다.
-장소 이름·주소 검색에는 같은 Google 프로젝트에서 Places API (New)를, 구간의 실제 도보·자동차 거리에는 Routes API를 사용 설정한다. 지도 안의 점선은 방문 순서를 보여 준다. Routes 연결 전에 좌표가 있는 장소 사이에는 직선 거리를 표시한다. 배포 URL은 `NEXT_PUBLIC_SITE_URL`에 설정하면 공유 이미지 주소에 반영된다.
+내장 Google 지도와 핀, 도시·장소·주소 검색이 필요하면 `NEXT_PUBLIC_GOOGLE_MAPS_ENABLED=true`와 `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`를 빌드 환경에 넣는다. 운영용 키에는 허용 웹사이트와 Maps JavaScript API·Places API (New)를 제한한다. 운영 지도 ID는 `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID`에 설정한다. Routes API는 필요하지 않다.
+
+Tripin은 직접 입력한 장소 이름, 검색어, 일정 메모로 장소를 분류한다. 근거가 부족하면 기타로 표시한다. 분류는 일정 데이터와 함께 Supabase에 저장된다. 기존 장소는 기존 메모 등으로 바로 분류를 표시하고 다음에 일정이 저장될 때 분류도 동기화한다. Google API에서 분류를 가져오는 호출은 없다.
+
+표준 키로 내장 기능을 켜면 무료 제공량을 초과할 때 청구될 수 있다. Google Cloud에서 API별 할당량과 결제 계정의 다른 프로젝트 사용량을 확인한다. 예산 알림은 호출을 차단하지 않는다. [할당량과 비용 관리](https://developers.google.com/maps/billing-and-pricing/manage-costs)
+
+배포 URL은 `NEXT_PUBLIC_SITE_URL`에 설정하면 공유 이미지 주소에 반영된다.
 
 ```sh
 npm run typecheck

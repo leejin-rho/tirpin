@@ -3,11 +3,11 @@
 import { ArrowUpRight, Clock3, MapPin, Plus, Search, X } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import { hasMapsKey } from "./google-maps";
+import { classifyPlace, classifyPlaceSearch, placeCategoryLabel } from "./place-category";
 import { usePlaceSuggestions } from "./place-suggestions";
 import { googleMapsUrl, type Coordinates, type Place, type Trip } from "./trip";
-import { TripMap } from "./trip-map";
 
-export type ResolvedPlace = { name: string; position?: Coordinates; category?: string };
+type PlaceDetails = { name: string; position?: Coordinates };
 
 type Candidate = {
   id: string;
@@ -17,18 +17,16 @@ type Candidate = {
   stored?: Place;
 };
 
-const ignorePin = () => {};
-
 export function PlaceSearch({ trip, onClose, onRemember, onForget, onManual, onAdd }: {
   trip: Trip;
   onClose: () => void;
   onRemember: (query: string) => void;
   onForget: (query: string) => void;
   onManual: (query: string) => void;
-  onAdd: (place: Place, resolved?: ResolvedPlace) => void;
+  onAdd: (place: Place) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [selection, setSelection] = useState<{ candidate: Candidate; details?: ResolvedPlace; pending: boolean }>();
+  const [selection, setSelection] = useState<{ candidate: Candidate; details?: PlaceDetails; pending: boolean }>();
   const pickRequest = useRef(0);
   const term = query.trim();
   const enough = term.length >= 2;
@@ -39,7 +37,7 @@ export function PlaceSearch({ trip, onClose, onRemember, onForget, onManual, onA
       .filter((place) => !place.placeId && `${place.name} ${place.query}`.toLocaleLowerCase().includes(term.toLocaleLowerCase()))
       .map((place) => [place.query, place])
   ).values()).map((stored) => ({
-    id: stored.id, name: stored.name, description: stored.custom ? "내 장소" : undefined, stored,
+    id: stored.id, name: stored.name, stored,
   } satisfies Candidate)) : [];
   const results: Candidate[] = matches && !matches.failed ? matches.predictions.map((prediction) => ({
     id: prediction.placeId,
@@ -66,9 +64,9 @@ export function PlaceSearch({ trip, onClose, onRemember, onForget, onManual, onA
     finish();
     setSelection({ candidate, pending: true });
     try {
-      await place.fetchFields({ fields: ["displayName", "location", "primaryTypeDisplayName"] });
+      await place.fetchFields({ fields: ["displayName", "location"] });
       if (request === pickRequest.current) {
-        setSelection({ candidate, details: { name: place.displayName || candidate.name, position: place.location?.toJSON(), category: place.primaryTypeDisplayName ?? undefined }, pending: false });
+        setSelection({ candidate, details: { name: place.displayName || candidate.name, position: place.location?.toJSON() }, pending: false });
       }
     } catch {
       if (request === pickRequest.current) setSelection({ candidate, pending: false });
@@ -80,17 +78,19 @@ export function PlaceSearch({ trip, onClose, onRemember, onForget, onManual, onA
     if (!selection || selection.pending) return;
     const { candidate, details } = selection;
     const name = details?.name ?? candidate.name;
-    onAdd({
+    const place: Place = {
       id: crypto.randomUUID(),
       name,
       time: "",
       note: "",
       query: candidate.stored?.query ?? [name, trip.city, trip.country].filter(Boolean).join(", "),
       placeId: candidate.prediction ? candidate.id : undefined,
+      searchCategory: candidate.prediction ? classifyPlaceSearch(term) : candidate.stored?.searchCategory,
       custom: candidate.stored?.custom,
       address: candidate.stored?.address,
       position: details?.position,
-    }, candidate.prediction ? details : undefined);
+    };
+    onAdd({ ...place, category: classifyPlace(place) });
   }
 
   return (
@@ -117,16 +117,10 @@ export function PlaceSearch({ trip, onClose, onRemember, onForget, onManual, onA
         <form className="search-selection" onSubmit={add}>
           <div className="search-selection-heading">
             <div><strong>{selection.details?.name ?? selection.candidate.name}</strong>
-              {selection.details?.category && <p className="muted">{selection.details.category}</p>}
               {selection.candidate.description && <p className="muted">{selection.candidate.description}</p>}</div>
             <button type="button" className="text-action" onClick={() => { clear(); setSelection(undefined); pickRequest.current += 1; }}>검색 결과</button>
           </div>
           {selection.pending && <p className="muted" role="status">지도 위치를 불러오는 중이에요.</p>}
-          {selection.candidate.prediction && selection.details?.position && (
-            <TripMap city={trip.city} country={trip.country} center={selection.details.position}
-              places={[{ id: selection.candidate.id, name: selection.details.name, time: "", note: "", query: selection.details.name, position: selection.details.position }]}
-              selected={selection.candidate.id} onSelect={ignorePin} />
-          )}
           {selection.candidate.prediction && (
             <a className="text-action search-map-link" target="_blank" rel="noopener noreferrer" href={googleMapsUrl(selection.details?.name ?? selection.candidate.name, false, selection.candidate.id)}>
               Google Maps에서 열기 <ArrowUpRight size={14} aria-hidden="true" />
@@ -162,7 +156,9 @@ export function PlaceSearch({ trip, onClose, onRemember, onForget, onManual, onA
                   <ul>{results.map((candidate) => (
                     <li key={candidate.id}><button type="button" className="search-result" onClick={() => void choose(candidate)}>
                       <MapPin size={17} aria-hidden="true" />
-                      <span><strong>{candidate.name}</strong>{candidate.description && <small>{candidate.description}</small>}</span>
+                          <span><strong>{candidate.name}</strong>{candidate.stored
+                            ? <small>{placeCategoryLabel(candidate.stored)}</small>
+                            : candidate.description && <small>{candidate.description}</small>}</span>
                     </button></li>
                   ))}</ul>
                 </>

@@ -3,7 +3,8 @@
 import { createClient, type User } from "@supabase/supabase-js";
 import { type Dispatch, type SetStateAction, useEffect, useEffectEvent, useRef, useState } from "react";
 import { withInvite } from "./invite-link";
-import type { ShareState, Trip, Workspace } from "./trip";
+import { classifyPlace } from "./place-category";
+import type { Place, ShareState, Trip, TripDay, Workspace } from "./trip";
 import { readTripCover } from "./trip-covers";
 
 const endpoint = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -57,7 +58,14 @@ export async function signOut() {
 
 export function tripSnapshot(trip: Trip): Snapshot {
   const { id, shared, coverUpload, coverRevision, coverDiskPath, ...snapshot } = trip;
-  return snapshot;
+  const withCategory = (place: Place) => place.category ? place : { ...place, category: classifyPlace(place) };
+  const categorizeDay = (day: TripDay) => ({ ...day, places: day.places.map(withCategory) });
+  return {
+    ...snapshot,
+    days: snapshot.days.map(categorizeDay),
+    archivedDays: snapshot.archivedDays?.map(categorizeDay),
+    savedPlaces: snapshot.savedPlaces?.map(withCategory),
+  };
 }
 
 async function tripAccess(accountId: string) {

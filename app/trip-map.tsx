@@ -2,7 +2,7 @@
 
 import { ArrowUpRight, MapPin } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { googleMapsUrl, type Coordinates, type Place } from "./trip";
+import { googleDirectionsUrl, googleMapsUrl, mapQuery, type Coordinates, type Place } from "./trip";
 import { hasMapsKey, loadGoogleLibrary } from "./google-maps";
 const mapId = process.env.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID || "DEMO_MAP_ID";
 let sdk: Promise<[google.maps.MapsLibrary, google.maps.MarkerLibrary]> | undefined;
@@ -14,7 +14,7 @@ function loadMaps() {
   return sdk;
 }
 
-export function TripMap({ places, selected, focusPlace, onSelect, city, country, center, expanded = false }: {
+export function TripMap({ places, selected, focusPlace, onSelect, city, country, center, expanded = false, travelMode }: {
   places: Place[];
   selected: string | null;
   focusPlace?: string | null;
@@ -23,6 +23,7 @@ export function TripMap({ places, selected, focusPlace, onSelect, city, country,
   country: string;
   center?: Coordinates;
   expanded?: boolean;
+  travelMode: "walking" | "driving";
 }) {
   const container = useRef<HTMLDivElement>(null);
   const renderedMap = useRef<google.maps.Map | null>(null);
@@ -67,6 +68,12 @@ export function TripMap({ places, selected, focusPlace, onSelect, city, country,
   }, [libraries, failed, mapCenter, expanded]);
 
   useEffect(() => {
+    if (libraries && !failed) {
+      renderedMap.current?.setOptions({ gestureHandling: expanded ? "greedy" : "cooperative" });
+    }
+  }, [libraries, failed, expanded]);
+
+  useEffect(() => {
     const map = renderedMap.current;
     if (!libraries || !map || failed || !mapCenter) return;
     const [{ Polyline }, { AdvancedMarkerElement }] = libraries;
@@ -102,7 +109,7 @@ export function TripMap({ places, selected, focusPlace, onSelect, city, country,
         repeat: "14px",
       }],
     });
-    const view = route.length ? JSON.stringify(route) : JSON.stringify(mapCenter);
+    const view = JSON.stringify([expanded, route.length ? route : mapCenter]);
     if (view !== fittedRoute.current) {
       fittedRoute.current = view;
       overviewCenter.current = undefined;
@@ -151,6 +158,18 @@ export function TripMap({ places, selected, focusPlace, onSelect, city, country,
   }, [focus, focusPlace, libraries, failed]);
 
   const fallback = !hasMapsKey || failed || !mapCenter;
+  const fallbackRoutes = [];
+  // Google Maps supports up to three waypoints in mobile browsers.
+  for (let start = 0; fallback && start < places.length - 1; start += 4) {
+    const end = Math.min(start + 4, places.length - 1);
+    fallbackRoutes.push({
+      label: places.length <= 5 ? "동선 열기" : `${start + 1}–${end + 1}번 동선`,
+      url: googleDirectionsUrl(places[start], places[end], travelMode, places.slice(start + 1, end)),
+    });
+  }
+  const fallbackUrl = places.length === 1
+    ? googleMapsUrl(mapQuery(places[0]), false, places[0].placeId)
+    : googleMapsUrl(`${city}, ${country}`);
 
   return (
     <div className="map-surface">
@@ -160,12 +179,17 @@ export function TripMap({ places, selected, focusPlace, onSelect, city, country,
           <div className="map-icon"><MapPin size={25} strokeWidth={1.7} /></div>
           <p>{fallback ? `Google 지도에서 ${city} 보기` : "Google 지도 불러오는 중"}</p>
           {fallback && (
-            <>
-              <small>{failed ? "내장 지도를 불러오지 못했어요." : mapCenter ? "내장 지도는 API 설정 후 표시돼요." : "이 여행에는 지도 좌표가 아직 없어요."}</small>
-              <a className="text-action" href={googleMapsUrl(`${city}, ${country}`)} target="_blank" rel="noopener noreferrer">
-                Google Maps 열기 <ArrowUpRight size={15} aria-hidden="true" />
-              </a>
-            </>
+            <div className="map-fallback-links">
+              {fallbackRoutes.length > 0 ? fallbackRoutes.map(({ label, url }) => (
+                <a key={label} className="text-action" href={url} target="_blank" rel="noopener noreferrer" aria-label={`Google Maps에서 ${label}`}>
+                  {label} <ArrowUpRight size={15} aria-hidden="true" />
+                </a>
+              )) : (
+                <a className="text-action" href={fallbackUrl} target="_blank" rel="noopener noreferrer">
+                  Google Maps 열기 <ArrowUpRight size={15} aria-hidden="true" />
+                </a>
+              )}
+            </div>
           )}
         </div>
       )}
