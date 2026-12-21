@@ -20,41 +20,6 @@ export type TripDay = {
   places: Place[];
 };
 
-export const sydney = { lat: -33.8678, lng: 151.2073 };
-
-export const sampleDays: TripDay[] = [
-  {
-    id: "2027-04-16",
-    label: "4.16 금",
-    title: "시드니 도착",
-    places: [
-      { id: "airport", name: "시드니 공항", time: "10:00", note: "항공편 도착", memo: "도착층에서 유심 수령하고, 기차 타기 전에 교통카드 확인하기.", query: "Sydney Airport International Terminal", position: { lat: -33.9368, lng: 151.1651 } },
-      { id: "hotel", name: "힐튼 시드니", time: "13:00", note: "숙소 체크인", query: "Hilton Sydney", position: { lat: -33.8724, lng: 151.2074 }, reservation: true },
-      { id: "darling", name: "달링 하버", time: "", note: "하버 산책", query: "Darling Harbour Sydney", position: { lat: -33.8737, lng: 151.2008 } },
-    ],
-  },
-  {
-    id: "2027-04-17",
-    label: "4.17 토",
-    title: "시드니 하버 산책",
-    places: [
-      { id: "quay", name: "서큘러 키", time: "", note: "부두에서 만나기", query: "Circular Quay Sydney", position: { lat: -33.8612, lng: 151.2111 } },
-      { id: "opera", name: "시드니 오페라 하우스", time: "11:00", note: "가이드 투어 시작 15분 전에 입구에서 만나기.", query: "Sydney Opera House", position: { lat: -33.8568, lng: 151.2153 }, reservation: true },
-      { id: "garden", name: "왕립 식물원", time: "", note: "해안 산책로", query: "Royal Botanic Garden Sydney", position: { lat: -33.8642, lng: 151.2166 } },
-    ],
-  },
-  {
-    id: "2027-04-18",
-    label: "4.18 일",
-    title: "본다이와 쿠지",
-    places: [
-      { id: "bondi", name: "본다이 비치", time: "", note: "해변 산책", query: "Bondi Beach Sydney", position: { lat: -33.8915, lng: 151.2767 } },
-      { id: "bronte", name: "브론테 비치", time: "", note: "전망대와 카페", query: "Bronte Beach Sydney", position: { lat: -33.9031, lng: 151.2687 } },
-      { id: "coogee", name: "쿠지 비치", time: "", note: "산책 마무리", query: "Coogee Beach Sydney", position: { lat: -33.9205, lng: 151.2584 } },
-    ],
-  },
-];
-
 export function googleMapsUrl(query: string, directions = false, placeId?: string) {
   const params = directions
     ? new URLSearchParams({ api: "1", destination: query })
@@ -77,35 +42,6 @@ export function movePlace(days: TripDay[], id: string, targetDay: string, positi
     }
     return { ...day, places };
   });
-}
-
-function readSavedDays(raw: string | null): TripDay[] {
-  if (!raw) return sampleDays;
-  try {
-    const data = JSON.parse(raw) as TripDay[];
-    if (!Array.isArray(data) || data.length !== sampleDays.length) return sampleDays;
-    const knownIds = new Set<string>();
-    const days = sampleDays.map((day) => {
-      const savedDay = data.find((saved) => saved?.id === day.id);
-      if (!Array.isArray(savedDay?.places)) throw new Error("Invalid day");
-      for (const place of savedDay.places) {
-        if (
-          !place || typeof place.id !== "string" || knownIds.has(place.id) ||
-          typeof place.name !== "string" || typeof place.time !== "string" ||
-          typeof place.note !== "string" || typeof place.query !== "string" ||
-          (place.position && (!Number.isFinite(place.position.lat) || !Number.isFinite(place.position.lng)))
-        ) throw new Error("Invalid place");
-        knownIds.add(place.id);
-      }
-      return { ...day, places: savedDay.places.map((place) => {
-        const example = day.places.find((item) => item.id === place.id);
-        return example?.memo ? { ...place, memo: example.memo } : place;
-      }) };
-    });
-    return days;
-  } catch {
-    return sampleDays;
-  }
 }
 
 export type Trip = {
@@ -139,41 +75,33 @@ export type ShareState = {
 };
 
 export type Workspace = { trips: Trip[]; recentId: string | null };
-export const workspaceKey = "tirpin:workspace:v1";
-const legacyKey = "tirpin:sydney:itinerary:v1";
-export const sampleTrip: Trip = {
-  id: "sydney", name: "Sydney Trip", country: "호주", city: "시드니",
-  start: sampleDays[0].id, end: sampleDays[sampleDays.length - 1].id,
-  timeZone: "Australia/Sydney", cover: "/sydney-harbour.jpg", center: sydney,
-  days: sampleDays, saved: [],
-};
-export const initialWorkspace: Workspace = { trips: [sampleTrip], recentId: sampleTrip.id };
+const legacyWorkspaceKey = "tirpin:workspace:v1";
+export const initialWorkspace: Workspace = { trips: [], recentId: null };
 
-export function readWorkspace(storage: Storage): Workspace {
-  const raw = storage.getItem(workspaceKey);
-  if (raw) {
-    const workspace: Workspace = JSON.parse(raw);
-    if (Array.isArray(workspace?.trips) && workspace.trips.every((trip) =>
-      typeof trip?.id === "string" && typeof trip?.name === "string" &&
-      typeof trip?.country === "string" && typeof trip?.city === "string" &&
-      Array.isArray(trip.days) && trip.days.length && trip.days.every((day) => Array.isArray(day?.places)) &&
-      Array.isArray(trip.saved)
-    )) {
-      return {
-        trips: workspace.trips,
-        recentId: workspace.trips.some((trip) => trip.id === workspace.recentId) ? workspace.recentId : workspace.trips[0]?.id ?? null,
-      };
-    }
-  }
+export function workspaceKey(accountId: string) {
+  return `tirpin:workspace:v2:${accountId}`;
+}
 
-  const oldSaved: unknown = JSON.parse(storage.getItem(legacyKey + ":saved") ?? "[]");
+export function readWorkspace(storage: Storage, accountId: string): Workspace {
+  const owned = storage.getItem(workspaceKey(accountId));
+  const raw = owned ?? storage.getItem(legacyWorkspaceKey);
+  if (!raw) return initialWorkspace;
+
+  const workspace: Workspace = JSON.parse(raw);
+  if (!Array.isArray(workspace?.trips) || !workspace.trips.every((trip) =>
+    typeof trip?.id === "string" && typeof trip?.name === "string" &&
+    typeof trip?.country === "string" && typeof trip?.city === "string" &&
+    Array.isArray(trip.days) && trip.days.length && trip.days.every((day) => Array.isArray(day?.places)) &&
+    Array.isArray(trip.saved)
+  )) return initialWorkspace;
+
+  // The old workspace only recorded account ownership for shared trips.
+  const trips = workspace.trips.filter((trip) =>
+    trip.shared ? trip.shared.accountId === accountId : owned !== null
+  );
   return {
-    recentId: sampleTrip.id,
-    trips: [{
-      ...sampleTrip,
-      days: readSavedDays(storage.getItem(legacyKey)),
-      saved: Array.isArray(oldSaved) ? oldSaved.filter((id): id is string => typeof id === "string") : [],
-    }],
+    trips,
+    recentId: trips.find((trip) => trip.id === workspace.recentId)?.id ?? trips[0]?.id ?? null,
   };
 }
 

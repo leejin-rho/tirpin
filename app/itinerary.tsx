@@ -4,7 +4,7 @@ import type { User } from "@supabase/supabase-js";
 import { ArrowUpRight, Bookmark, CalendarDays, GripVertical, House, MapPin, Menu, Pencil, Plus, Users, X } from "lucide-react";
 import Image from "next/image";
 import { type DragEvent, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createTrip, dateLabel, googleMapsUrl, initialWorkspace, movePlace, readWorkspace, reviseTrip, sampleDays, sampleTrip, tripDates, tripStatus, type Place, type Trip, type TripDay, workspaceKey } from "./trip";
+import { createTrip, dateLabel, googleMapsUrl, initialWorkspace, movePlace, readWorkspace, reviseTrip, tripDates, tripStatus, type Place, type Trip, type TripDay, workspaceKey } from "./trip";
 import { hasMapsKey, loadGoogleLibrary } from "./google-maps";
 import { formatDistance, segmentKey, straightDistance, useRouteDistances, type Mode } from "./distances";
 import { PlaceSearch, type ResolvedPlace } from "./place-search";
@@ -35,11 +35,8 @@ const navItems = [
   { id: "saved", label: "저장", icon: Bookmark },
   { id: "more", label: "더보기", icon: Menu },
 ] as const;
-const seedNotes = new Map(sampleDays.flatMap((day) => day.places.map((place) => [place.id, place.note])));
-
-function legacyMemo(place: Place) {
-  return seedNotes.get(place.id) === place.note ? "" : place.note;
-}
+const emptyDays: TripDay[] = [];
+const emptyPlaces: Place[] = [];
 
 function mapQuery(place: Place) {
   return place.custom && place.position ? `${place.position.lat},${place.position.lng}` : place.query;
@@ -51,19 +48,18 @@ function placeName(place: Place, resolved: Record<string, ResolvedPlace | null>)
 
 export function Itinerary({ user }: { user: User }) {
   const [workspace, setWorkspace] = useState(initialWorkspace);
-  const visibleTrips = workspace.trips.filter((item) => !item.shared || item.shared.accountId === user.id);
-  const recentTrip = visibleTrips.find((item) => item.id === workspace.recentId) ?? visibleTrips[0];
-  const storedTrip = recentTrip ?? sampleTrip;
+  const storedTrip = workspace.trips.find((item) => item.id === workspace.recentId) ?? workspace.trips[0];
   const [destinations, setDestinations] = useState<Record<string, Destination | null>>({});
-  const destinationRegion = storedTrip.destinationId ? destinations[storedTrip.destinationId] : undefined;
-  const trip = destinationRegion
+  const destinationRegion = storedTrip?.destinationId ? destinations[storedTrip.destinationId] : undefined;
+  const trip = storedTrip && destinationRegion
     ? { ...storedTrip, city: destinationRegion.city || storedTrip.city, country: destinationRegion.country, center: destinationRegion.center }
     : storedTrip;
-  const { days, saved } = storedTrip;
-  const archivedDays = storedTrip.archivedDays ?? [];
+  const days = storedTrip?.days ?? emptyDays;
+  const saved = storedTrip?.saved ?? [];
+  const archivedDays = storedTrip?.archivedDays ?? emptyDays;
   const [ready, setReady] = useState(false);
   const [today, setToday] = useState<Date>();
-  const [activeDay, setActiveDay] = useState(initialWorkspace.trips[0].days[0].id);
+  const [activeDay, setActiveDay] = useState("");
   const [activePlace, setActivePlace] = useState<string | null>(null);
   const [view, setView] = useState<View>("home");
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -98,11 +94,11 @@ export function Itinerary({ user }: { user: User }) {
       }),
     }));
   }, []);
-  const sync = useSharedSync(recentTrip, user.id, applySharedData);
+  const sync = useSharedSync(storedTrip, user.id, applySharedData);
 
   useEffect(() => {
     try {
-      const stored = readWorkspace(localStorage);
+      const stored = readWorkspace(localStorage, user.id);
       setWorkspace(stored);
       const recent = stored.trips.find((item) => item.id === stored.recentId) ?? stored.trips[0];
       setActiveDay(recent?.days[0].id ?? "");
@@ -112,7 +108,7 @@ export function Itinerary({ user }: { user: User }) {
       setToday(new Date());
       setReady(true);
     }
-  }, []);
+  }, [user.id]);
 
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get("invite");
@@ -122,12 +118,12 @@ export function Itinerary({ user }: { user: User }) {
   useEffect(() => {
     if (!ready) return;
     try {
-      localStorage.setItem(workspaceKey, JSON.stringify(workspace));
+      localStorage.setItem(workspaceKey(user.id), JSON.stringify(workspace));
       for (const id of deletedCovers.current.splice(0)) void deleteTripCover(id).catch(() => {});
     } catch {
       setStorageError(true);
     }
-  }, [workspace, ready]);
+  }, [workspace, ready, user.id]);
 
   useEffect(() => {
     if (!hasMapsKey) return;
@@ -147,12 +143,12 @@ export function Itinerary({ user }: { user: User }) {
   }, [workspace.trips, citySelection?.placeId, destinations]);
 
   useEffect(() => {
-    if (view !== "home" && view !== "more" && !recentTrip) setView("home");
-  }, [view, recentTrip]);
+    if (view !== "home" && view !== "more" && !storedTrip) setView("home");
+  }, [view, storedTrip]);
 
   useEffect(() => {
-    if (recentTrip && !days.some((day) => day.id === activeDay)) setActiveDay(days[0].id);
-  }, [activeDay, days, recentTrip]);
+    if (days.length && !days.some((day) => day.id === activeDay)) setActiveDay(days[0].id);
+  }, [activeDay, days]);
 
   useEffect(() => {
     if (view !== "schedule") return;
@@ -162,7 +158,7 @@ export function Itinerary({ user }: { user: User }) {
         const section = document.getElementById(day.id);
         return section && section.getBoundingClientRect().top <= threshold;
       });
-      setActiveDay(current?.id ?? days[0].id);
+      setActiveDay(current?.id ?? days[0]?.id ?? "");
     }
     window.addEventListener("scroll", readScroll, { passive: true });
     return () => window.removeEventListener("scroll", readScroll);
@@ -195,25 +191,26 @@ export function Itinerary({ user }: { user: User }) {
   }, [editor, days]);
 
   const currentDay = days.find((day) => day.id === activeDay) ?? days[0];
+  const currentPlaces = currentDay?.places ?? emptyPlaces;
   const editedPlaceId = editor?.type === "move" || editor?.type === "memo" || editor?.type === "details" ? editor.id : null;
   const editingDay = [...days, ...archivedDays].find((day) => day.places.some((place) => place.id === editedPlaceId));
   const editingPlace = editingDay?.places.find((place) => place.id === editedPlaceId);
   const deletingTrip = editor?.type === "delete-trip" ? workspace.trips.find((item) => item.id === editor.id) : undefined;
   const destination = editor?.type === "move" && days.find((day) => day.id === editor.day);
   const positionCount = destination ? destination.places.filter((place) => place.id !== editedPlaceId).length + 1 : 0;
-  const allPlaces = new Map([...(trip.savedPlaces ?? []), ...[...days, ...archivedDays].flatMap((day) => day.places)].map((place) => [place.id, place]));
+  const allPlaces = new Map([...(trip?.savedPlaces ?? []), ...[...days, ...archivedDays].flatMap((day) => day.places)].map((place) => [place.id, place]));
   const bookmarked = saved.flatMap((id) => allPlaces.get(id) ?? []);
   const activeView = view === "map" ? "schedule" : view;
   const onItinerary = view === "schedule" || view === "map";
-  const mappedPlaces = useMemo(() => currentDay.places.map((place) => {
+  const mappedPlaces = useMemo(() => currentPlaces.map((place) => {
     const match = place.placeId ? resolved[place.placeId] : null;
     return match ? { ...place, position: match.position ?? place.position, name: match.name || place.name } : place;
-  }), [currentDay.places, resolved]);
-  const routeDistances = useRouteDistances(currentDay.places, mode, hasMapsKey && onItinerary);
+  }), [currentPlaces, resolved]);
+  const routeDistances = useRouteDistances(currentPlaces, mode, hasMapsKey && onItinerary);
 
   useEffect(() => {
     if (!onItinerary || !hasMapsKey) return;
-    const missing = [...new Set(currentDay.places.flatMap(({ placeId }) =>
+    const missing = [...new Set(currentPlaces.flatMap(({ placeId }) =>
       placeId && resolved[placeId] === undefined ? [placeId] : []
     ))];
     if (!missing.length) return;
@@ -232,13 +229,13 @@ export function Itinerary({ user }: { user: User }) {
       if (current) setResolved((previous) => ({ ...previous, ...Object.fromEntries(entries) }));
     });
     return () => { current = false; };
-  }, [onItinerary, currentDay.places, resolved]);
+  }, [onItinerary, currentPlaces, resolved]);
 
   function updateTrip(update: (current: Trip) => Trip) {
     setWorkspace((current) => ({
       ...current,
       trips: current.trips.map((item) => {
-        if (item.id !== trip.id) return item;
+        if (item.id !== storedTrip?.id) return item;
         const next = update(item);
         if (item.shared && next.shared && JSON.stringify(tripSnapshot(next)) !== JSON.stringify(tripSnapshot(item))) {
           return { ...next, shared: { ...next.shared, dirty: true } };
@@ -296,7 +293,7 @@ export function Itinerary({ user }: { user: User }) {
     setSwipedRow(null);
     setView(next);
     requestAnimationFrame(() => {
-      const returnDay = view === "map" && next === "schedule" && activeDay !== days[0].id;
+      const returnDay = view === "map" && next === "schedule" && activeDay !== days[0]?.id;
       const section = returnDay ? document.getElementById(activeDay) : null;
       if (section) scrollUnderMap(section);
       else window.scrollTo({ top: 0 });
@@ -316,9 +313,10 @@ export function Itinerary({ user }: { user: User }) {
   }
 
   function openTripForm(edit = false, trigger = "new-trip") {
+    if (edit && !storedTrip) return;
     setFormError("");
     setCoverFile(null);
-    setCitySelection(edit ? {
+    setCitySelection(edit && storedTrip ? {
       placeId: storedTrip.destinationId,
       query: storedTrip.city,
       destination: { city: storedTrip.city, country: storedTrip.country },
@@ -365,7 +363,7 @@ export function Itinerary({ user }: { user: User }) {
         const url = new URL(window.location.href);
         url.searchParams.delete("invite");
         window.history.replaceState(window.history.state, "", url);
-      } else {
+      } else if (storedTrip) {
         const data = await createShare(storedTrip);
         updateTrip((item) => mergeShared(item, data, user.id,
           JSON.stringify(tripSnapshot(item)) !== JSON.stringify(tripSnapshot(storedTrip)),
@@ -401,7 +399,7 @@ export function Itinerary({ user }: { user: User }) {
     const data = await sync.reload();
     if (!data) return;
     setWorkspace((current) => ({
-      ...current, trips: current.trips.map((item) => item.id === storedTrip.id && item.shared?.id === data.id
+      ...current, trips: current.trips.map((item) => item.id === storedTrip?.id && item.shared?.id === data.id
         ? mergeShared(item, data, user.id) : item),
     }));
     sync.clear();
@@ -417,7 +415,7 @@ export function Itinerary({ user }: { user: User }) {
     const next = trips.find((item) => item.id === workspace.recentId) ?? trips[0];
     if (target.coverUpload) deletedCovers.current.push(target.id);
     setWorkspace({ trips, recentId: next?.id ?? null });
-    if (target.id === trip.id) {
+    if (target.id === storedTrip?.id) {
       setActiveDay(next?.days[0].id ?? "");
       setActivePlace(null);
       setSwipedRow(null);
@@ -505,7 +503,8 @@ export function Itinerary({ user }: { user: User }) {
         destinationId: citySelection.placeId,
         start: value("start"), end: value("end"),
       };
-      const updated = editor.type === "edit-trip" ? reviseTrip(storedTrip, fields) : createTrip(fields);
+      if (editor.type === "edit-trip" && !storedTrip) return;
+      const updated = editor.type === "edit-trip" && storedTrip ? reviseTrip(storedTrip, fields) : createTrip(fields);
       if (!updated) {
         setFormError("종료일을 시작일 당일이나 이후로 정해 주세요.");
         return;
@@ -558,7 +557,7 @@ export function Itinerary({ user }: { user: User }) {
       return;
     }
     const name = value("place");
-    if (!name) return;
+    if (!name || !trip) return;
     const place: Place = {
       id: crypto.randomUUID(),
       name,
@@ -581,6 +580,7 @@ export function Itinerary({ user }: { user: User }) {
   }
 
   function removePlace(day: TripDay, place: Place, index: number) {
+    if (!trip) return;
     updateTrip((item) => ({
       ...item,
       days: item.days.map((entry) => entry.id === day.id
@@ -667,7 +667,7 @@ export function Itinerary({ user }: { user: User }) {
           <button className="brand" onClick={() => changeView("home")}>Tirpin</button>
           <nav className="main-nav desktop-nav" aria-label="여행 메뉴">
             {navItems.map(({ id, label, icon: Icon }) => (
-              <button key={id} aria-current={activeView === id ? "page" : undefined} disabled={!recentTrip && id !== "home" && id !== "more"} onClick={() => changeView(id)}>
+              <button key={id} aria-current={activeView === id ? "page" : undefined} disabled={!storedTrip && id !== "home" && id !== "more"} onClick={() => changeView(id)}>
                 <Icon size={18} aria-hidden="true" />{label}
               </button>
             ))}
@@ -676,7 +676,7 @@ export function Itinerary({ user }: { user: User }) {
       </header>
 
       <main className="shell">
-        {view !== "home" && view !== "more" && <header className="trip-head">
+        {trip && view !== "home" && view !== "more" && <header className="trip-head">
           <div>
             <h1>{trip.name}</h1>
             <p>{tripDates(trip)} <span aria-hidden="true">·</span> {[trip.city, trip.country].filter(Boolean).join(", ")}</p>
@@ -700,9 +700,9 @@ export function Itinerary({ user }: { user: User }) {
                   <Plus size={17} aria-hidden="true" /> 새 여행
                 </button>
               </div>
-              {visibleTrips.length === 0 && <p className="muted trip-empty">아직 여행이 없어요. 새 여행을 만들어 일정을 시작하세요.</p>}
+              {ready && workspace.trips.length === 0 && <p className="muted trip-empty">아직 여행이 없어요. 새 여행을 만들어 일정을 시작하세요.</p>}
               <ul className="trip-list">
-                {visibleTrips.sort((a, b) => Number(b.id === workspace.recentId) - Number(a.id === workspace.recentId)).map((item) => (
+                {workspace.trips.toSorted((a, b) => Number(b.id === workspace.recentId) - Number(a.id === workspace.recentId)).map((item) => (
                   <li className="trip-list-item" key={item.id}>
                     <SwipeReveal open={swipedRow === `trip-${item.id}`} onOpenChange={(open) => setSwipedRow(open ? `trip-${item.id}` : null)}
                       deleteLabel={`${item.name} 여행 삭제`} onDelete={() => confirmTripDeletion(item, `open-trip-${item.id}`)}>
@@ -740,7 +740,7 @@ export function Itinerary({ user }: { user: User }) {
             <h2 id="saved-title">저장한 장소</h2>
             {bookmarked.length ? bookmarked.map((place) => (
               <article className="saved-row" key={place.id}>
-                <div><strong>{placeName(place, resolved)}</strong><p>{place.memo || legacyMemo(place)}</p></div>
+                <div><strong>{placeName(place, resolved)}</strong><p>{place.memo ?? place.note}</p></div>
                 {placeLinks(place)}
                 <button className="icon-button" aria-label={`${place.name} 저장 해제`} onClick={() => toggleSaved(place.id)}>
                   <Bookmark size={18} fill="currentColor" aria-hidden="true" />
@@ -748,7 +748,7 @@ export function Itinerary({ user }: { user: User }) {
               </article>
             )) : <p className="muted">일정에서 장소를 선택하고 저장하면 여기에 모여요.</p>}
           </section>
-        ) : (
+        ) : trip && currentDay && (
           <div className={`planner ${view === "map" ? "map-view" : ""}`}>
             <div className="day-tabs" ref={tabs} role="group" aria-label="여행 날짜로 이동">
               {days.map((day, i) => (
@@ -825,7 +825,7 @@ export function Itinerary({ user }: { user: User }) {
                               </button>
                             </div>
                           </SwipeReveal>
-                          {(place.memo || legacyMemo(place)) && <p className="place-memo">{place.memo || legacyMemo(place)}</p>}
+                          {(place.memo ?? place.note) && <p className="place-memo">{place.memo ?? place.note}</p>}
                           {activePlace === place.id && (
                             <div className="place-details">
                               <button id={`memo-${place.id}`} className="text-action" onClick={() => {
@@ -911,14 +911,14 @@ export function Itinerary({ user }: { user: User }) {
 
       <nav className="main-nav mobile-nav" aria-label="여행 메뉴">
         {navItems.map(({ id, label, icon: Icon }) => (
-          <button key={id} aria-current={activeView === id ? "page" : undefined} disabled={!recentTrip && id !== "home" && id !== "more"} onClick={() => changeView(id)}>
+          <button key={id} aria-current={activeView === id ? "page" : undefined} disabled={!storedTrip && id !== "home" && id !== "more"} onClick={() => changeView(id)}>
             <Icon size={19} aria-hidden="true" />{label}
           </button>
         ))}
       </nav>
 
       <dialog className={`schedule-dialog ${editor?.type === "search" ? "search-dialog" : ""}`} aria-labelledby="dialog-title" ref={dialog} onCancel={(event) => { event.preventDefault(); closeDialog(); }}>
-        {editor?.type === "search" ? (
+        {editor?.type === "search" && trip ? (
           <PlaceSearch trip={trip} onClose={() => setEditor(null)} onRemember={rememberSearch} onManual={(name) => {
             setFormError("");
             setEditor({ type: "add", day: editor.day, name });
@@ -938,7 +938,7 @@ export function Itinerary({ user }: { user: User }) {
             <div className="dialog-fields">
               {editor.type === "join" ? (
                   <button type="button" className="text-action" disabled={sharingBusy} onClick={() => void shareOrJoin(editor.code)}>이 계정으로 여행 참여</button>
-                ) : !storedTrip.shared ? (
+                ) : !storedTrip?.shared ? (
                   <button type="button" className="text-action" disabled={sharingBusy} onClick={() => void shareOrJoin()}>초대 링크 만들기</button>
                 ) : (
                   <>
@@ -959,7 +959,7 @@ export function Itinerary({ user }: { user: User }) {
               {formError && <p className="muted" role="status">{formError}</p>}
             </div>
           </>
-        ) : editor && (
+        ) : editor && editor.type !== "search" && (
           <form onSubmit={submitEditor}>
             <div className="dialog-head">
               <h2 id="dialog-title">{editorTitles[editor.type]}</h2>
@@ -973,16 +973,16 @@ export function Itinerary({ user }: { user: User }) {
             ) : editor.type === "trip" || editor.type === "edit-trip" ? (
               <div className="dialog-fields">
                 <CoverField key={editor.type} trip={editor.type === "edit-trip" ? storedTrip : undefined} file={coverFile} onFile={setCoverFile} />
-                <label>여행 이름<input name="name" required maxLength={80} placeholder="예: 도쿄 주말 여행" defaultValue={editor.type === "edit-trip" ? trip.name : undefined} autoFocus /></label>
+                <label>여행 이름<input name="name" required maxLength={80} placeholder="예: 도쿄 주말 여행" defaultValue={editor.type === "edit-trip" ? trip?.name : undefined} autoFocus /></label>
                 <TripDestination key={editor.type}
-                  initialCity={editor.type === "edit-trip" ? trip.city : ""}
+                  initialCity={editor.type === "edit-trip" ? trip?.city : ""}
                   selection={citySelection?.placeId
                     ? { ...citySelection, destination: destinations[citySelection.placeId] ?? citySelection.destination }
                     : citySelection}
                   onSelect={setCitySelection} />
                 <div className="field-pair">
-                  <label>시작일<input type="date" name="start" required defaultValue={editor.type === "edit-trip" ? trip.start : undefined} /></label>
-                  <label>종료일<input type="date" name="end" required defaultValue={editor.type === "edit-trip" ? trip.end : undefined} /></label>
+                  <label>시작일<input type="date" name="start" required defaultValue={editor.type === "edit-trip" ? trip?.start : undefined} /></label>
+                  <label>종료일<input type="date" name="end" required defaultValue={editor.type === "edit-trip" ? trip?.end : undefined} /></label>
                 </div>
                 {formError && <p className="muted" role="alert">{formError}</p>}
               </div>
@@ -991,7 +991,7 @@ export function Itinerary({ user }: { user: User }) {
                 <p>{editingPlace?.name}</p>
                 <div className="dialog-field">
                   <label htmlFor="place-memo-text">메모</label>
-                  <textarea id="place-memo-text" name="memo" rows={3} maxLength={500} defaultValue={editingPlace ? (editingPlace.memo || legacyMemo(editingPlace)) : ""} autoFocus />
+                  <textarea id="place-memo-text" name="memo" rows={3} maxLength={500} defaultValue={editingPlace?.memo ?? editingPlace?.note ?? ""} autoFocus />
                 </div>
               </div>
             ) : editor.type === "add" ? (
@@ -1032,7 +1032,7 @@ export function Itinerary({ user }: { user: User }) {
               </div>
             )}
             <div className="dialog-actions">
-              {editor.type === "edit-trip" && (
+              {editor.type === "edit-trip" && storedTrip && (
                 <button type="button" className="text-action text-danger trip-dialog-delete" disabled={savingTrip}
                   onClick={() => confirmTripDeletion(storedTrip, "edit-trip")}>여행 삭제</button>
               )}
