@@ -15,7 +15,7 @@ export async function homeIcon(width: number) {
   return new ImageResponse(
     <div style={{
       width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center",
-      backgroundColor: "#bdfdff",
+      backgroundColor: "#fff",
     }}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={await wordmarkSource()} alt="" width={markWidth} height={Math.round(markWidth / wordmarkAspect)} />
