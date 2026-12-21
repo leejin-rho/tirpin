@@ -19,11 +19,11 @@ npm run dev
 
 `NEXT_PUBLIC_GOOGLE_MAPS_ENABLED`의 기본값은 `false`다. 이 상태에서는 기존 브라우저 키가 설정되어 있어도 앱에서 Google Maps Platform API를 부르지 않는다. 목적지와 주소를 입력할 수 있고 장소·하루 동선 링크는 [Google Maps에서 연다](https://developers.google.com/maps/documentation/urls/get-started#terms-and-policies). 저장된 좌표가 있으면 직선 거리를 앱에서 계산한다.
 
-내장 Google 지도와 핀, 도시·장소·주소 검색이 필요하면 `NEXT_PUBLIC_GOOGLE_MAPS_ENABLED=true`와 `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`를 빌드 환경에 넣는다. 운영용 키에는 허용 웹사이트와 Maps JavaScript API·Places API (New)를 제한한다. 운영 지도 ID는 `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID`에 설정한다. Routes API는 필요하지 않다.
+내장 Google 지도와 핀, 도시·장소·주소 검색, 도보·자동차 경로 거리를 사용하려면 `NEXT_PUBLIC_GOOGLE_MAPS_ENABLED=true`와 `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`를 빌드 환경에 넣는다. 운영용 키에는 허용 웹사이트와 Maps JavaScript API·Places API (New)·Routes API를 제한한다. 운영 지도 ID는 `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID`에 설정한다. 같은 페이지의 구간 거리는 출발지, 도착지, 이동 수단이 같은 경우 다시 요청하지 않는다. 경로를 조회할 수 없는 구간은 좌표로 직선 거리를 표시한다.
 
 Tripin은 직접 입력한 장소 이름, 검색어, 일정 메모로 장소를 분류한다. 근거가 부족하면 기타로 표시한다. 분류는 일정 데이터와 함께 Supabase에 저장된다. 기존 장소는 기존 메모 등으로 바로 분류를 표시하고 다음에 일정이 저장될 때 분류도 동기화한다. Google API에서 분류를 가져오는 호출은 없다.
 
-표준 키로 내장 기능을 켜면 무료 제공량을 초과할 때 청구될 수 있다. Google Cloud에서 API별 할당량과 결제 계정의 다른 프로젝트 사용량을 확인한다. 예산 알림은 호출을 차단하지 않는다. [할당량과 비용 관리](https://developers.google.com/maps/billing-and-pricing/manage-costs)
+로컬 테스트에는 결제 계정이 없는 Maps Demo Key를 사용할 수 있다. Google은 데모 키를 평가와 테스트 용도로 허용한다. 표준 키로 내장 기능을 켜면 무료 제공량을 초과할 때 청구될 수 있다. Google Cloud에서 API별 할당량과 결제 계정의 다른 프로젝트 사용량을 확인한다. 예산 알림은 호출을 차단하지 않는다. [데모 프로젝트 약관](https://cloud.google.com/terms/maps-platform/demo-project-terms) · [할당량과 비용 관리](https://developers.google.com/maps/billing-and-pricing/manage-costs)
 
 배포 URL은 `NEXT_PUBLIC_SITE_URL`에 설정하면 공유 이미지 주소에 반영된다.
 

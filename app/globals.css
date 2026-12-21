@@ -410,6 +410,7 @@ body:has(.expanded-map[open]) { overflow: hidden; }
 .search-selection-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .search-selection label { display: grid; gap: 4px; }
 .search-selection input { width: 100%; min-height: 41px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); padding-inline: 8px; font-size: 16px; }
+.search-selection .map-surface { height: 148px; border-radius: 9px; overflow: hidden; }
 .search-selection .search-map-link { justify-self: start; }
 .search-selection .primary-action { justify-self: end; background: var(--brand); }
 .search-selection .primary-action:disabled { opacity: .5; cursor: default; }

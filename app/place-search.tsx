@@ -6,6 +6,7 @@ import { hasMapsKey } from "./google-maps";
 import { classifyPlace, classifyPlaceSearch, placeCategoryLabel } from "./place-category";
 import { usePlaceSuggestions } from "./place-suggestions";
 import { googleMapsUrl, type Coordinates, type Place, type Trip } from "./trip";
+import { TripMap } from "./trip-map";
 
 type PlaceDetails = { name: string; position?: Coordinates };
 
@@ -16,6 +17,8 @@ type Candidate = {
   prediction?: google.maps.places.PlacePrediction;
   stored?: Place;
 };
+
+const ignorePin = () => {};
 
 export function PlaceSearch({ trip, onClose, onRemember, onForget, onManual, onAdd }: {
   trip: Trip;
@@ -121,6 +124,14 @@ export function PlaceSearch({ trip, onClose, onRemember, onForget, onManual, onA
             <button type="button" className="text-action" onClick={() => { clear(); setSelection(undefined); pickRequest.current += 1; }}>검색 결과</button>
           </div>
           {selection.pending && <p className="muted" role="status">지도 위치를 불러오는 중이에요.</p>}
+          {selection.candidate.prediction && selection.details?.position && (
+            <TripMap city={trip.city} country={trip.country} center={selection.details.position} travelMode="walking"
+              places={[{
+                id: selection.candidate.id, name: selection.details.name, time: "", note: "",
+                query: selection.details.name, placeId: selection.candidate.id, position: selection.details.position,
+              }]}
+              selected={selection.candidate.id} onSelect={ignorePin} />
+          )}
           {selection.candidate.prediction && (
             <a className="text-action search-map-link" target="_blank" rel="noopener noreferrer" href={googleMapsUrl(selection.details?.name ?? selection.candidate.name, false, selection.candidate.id)}>
               Google Maps에서 열기 <ArrowUpRight size={14} aria-hidden="true" />
