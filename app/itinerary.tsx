@@ -47,6 +47,16 @@ function placeName(place: Place, resolved: Record<string, ResolvedPlace | null>)
   return (place.placeId && resolved[place.placeId]?.name) || place.name;
 }
 
+function revealCurrentTab(bar: HTMLDivElement | null) {
+  const button = bar?.querySelector<HTMLElement>('[aria-current="date"]');
+  if (!bar || !button) return;
+  const viewport = bar.getBoundingClientRect();
+  const visible = button.getBoundingClientRect();
+  if (visible.left < viewport.left || visible.right > viewport.right) {
+    bar.scrollLeft += visible.left - viewport.left - (viewport.width - visible.width) / 2;
+  }
+}
+
 export function Itinerary({ user }: { user: User }) {
   const [workspace, setWorkspace] = useState(initialWorkspace);
   const storedTrip = workspace.trips.find((item) => item.id === workspace.recentId) ?? workspace.trips[0];
@@ -61,6 +71,7 @@ export function Itinerary({ user }: { user: User }) {
   const [ready, setReady] = useState(false);
   const [today, setToday] = useState<Date>();
   const [activeDay, setActiveDay] = useState("");
+  const [expandedDay, setExpandedDay] = useState<string | null>(null);
   const [activePlace, setActivePlace] = useState<string | null>(null);
   const [view, setView] = useState<View>("home");
   const [compactSchedule, setCompactSchedule] = useState(false);
@@ -84,6 +95,8 @@ export function Itinerary({ user }: { user: User }) {
   const planner = useRef<HTMLDivElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const mapPanel = useRef<HTMLElement>(null);
+  const expandedMap = useRef<HTMLDialogElement>(null);
+  const expandedTabs = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const focusAfter = useRef<string | null>(null);
   const sync = useAccountTrips(workspace, setWorkspace, user.id, ready);
@@ -179,15 +192,21 @@ export function Itinerary({ user }: { user: User }) {
   }, [days, view]);
 
   useEffect(() => {
-    const bar = tabs.current;
-    const button = bar?.querySelector<HTMLElement>('[aria-current="date"]');
-    if (!bar || !button) return;
-    const viewport = bar.getBoundingClientRect();
-    const visible = button.getBoundingClientRect();
-    if (visible.left < viewport.left || visible.right > viewport.right) {
-      bar.scrollLeft += visible.left - viewport.left - (viewport.width - visible.width) / 2;
+    revealCurrentTab(tabs.current);
+  }, [activeDay, compactSchedule, view]);
+
+  const mapIsExpanded = expandedDay !== null && view === "schedule" && Boolean(storedTrip);
+  useEffect(() => {
+    const element = expandedMap.current;
+    if (!element) return;
+    if (mapIsExpanded) {
+      if (!element.open) element.showModal();
+      revealCurrentTab(expandedTabs.current);
+    } else if (element.open) {
+      element.close();
+      setExpandedDay(null);
     }
-  }, [activeDay, view]);
+  }, [mapIsExpanded, expandedDay]);
 
   useEffect(() => {
     const element = dialog.current;
@@ -206,6 +225,8 @@ export function Itinerary({ user }: { user: User }) {
 
   const currentDay = days.find((day) => day.id === activeDay) ?? days[0];
   const currentPlaces = currentDay?.places ?? emptyPlaces;
+  const mapDay = (mapIsExpanded ? days.find((day) => day.id === expandedDay) : undefined) ?? currentDay;
+  const mapPlaces = mapDay?.places ?? emptyPlaces;
   const editedPlaceId = editor?.type === "move" || editor?.type === "memo" || editor?.type === "details" ? editor.id : null;
   const editingDay = [...days, ...archivedDays].find((day) => day.places.some((place) => place.id === editedPlaceId));
   const editingPlace = editingDay?.places.find((place) => place.id === editedPlaceId);
@@ -215,15 +236,15 @@ export function Itinerary({ user }: { user: User }) {
   const allPlaces = new Map([...(trip?.savedPlaces ?? []), ...[...days, ...archivedDays].flatMap((day) => day.places)].map((place) => [place.id, place]));
   const bookmarked = saved.flatMap((id) => allPlaces.get(id) ?? []);
   const onItinerary = view === "schedule";
-  const mappedPlaces = useMemo(() => currentPlaces.map((place) => {
+  const mappedPlaces = useMemo(() => mapPlaces.map((place) => {
     const match = place.placeId ? resolved[place.placeId] : null;
     return match ? { ...place, position: match.position ?? place.position, name: match.name || place.name } : place;
-  }), [currentPlaces, resolved]);
+  }), [mapPlaces, resolved]);
   const routeDistances = useRouteDistances(currentPlaces, mode, hasMapsKey && onItinerary);
 
   useEffect(() => {
     if (!onItinerary || !hasMapsKey) return;
-    const missing = [...new Set(currentPlaces.flatMap(({ placeId }) =>
+    const missing = [...new Set(mapPlaces.flatMap(({ placeId }) =>
       placeId && resolved[placeId] === undefined ? [placeId] : []
     ))];
     if (!missing.length) return;
@@ -242,7 +263,7 @@ export function Itinerary({ user }: { user: User }) {
       if (current) setResolved((previous) => ({ ...previous, ...Object.fromEntries(entries) }));
     });
     return () => { current = false; };
-  }, [onItinerary, currentPlaces, resolved]);
+  }, [onItinerary, mapPlaces, resolved]);
 
   function updateTrip(update: (current: Trip) => Trip) {
     setWorkspace((current) => ({
@@ -298,6 +319,12 @@ export function Itinerary({ user }: { user: User }) {
     }
   }
 
+  function closeExpandedMap() {
+    expandedMap.current?.close();
+    setExpandedDay(null);
+    if (mapDay && mapDay.id !== activeDay) jumpToDay(mapDay.id);
+  }
+
   const selectPin = useCallback((id: string) => {
     setActivePlace(id);
     document.getElementById(`place-${id}`)?.focus();
@@ -306,6 +333,7 @@ export function Itinerary({ user }: { user: User }) {
   function changeView(next: View) {
     if (next === "home") setToday(new Date());
     setSwipedRow(null);
+    setExpandedDay(null);
     setCompactSchedule(false);
     setHideMobileMenu(false);
     setView(next);
@@ -764,8 +792,12 @@ export function Itinerary({ user }: { user: User }) {
                   <h2>일정 지도</h2>
                   <p aria-live="polite">Day {days.indexOf(currentDay) + 1} · {currentDay.title}</p>
                 </div>
+                <button className="text-action" type="button" aria-haspopup="dialog" onClick={() => setExpandedDay(currentDay.id)}>
+                  지도 크게 보기
+                </button>
               </div>
-              <TripMap key={trip.id} places={mappedPlaces} selected={activePlace} onSelect={selectPin} city={trip.city} country={trip.country} center={trip.center} />
+              {mapIsExpanded ? <div className="map-surface" aria-hidden="true" />
+                : <TripMap key={trip.id} places={mappedPlaces} selected={activePlace} onSelect={selectPin} city={trip.city} country={trip.country} center={trip.center} />}
               <div className="map-caption">
                 <span className="map-caption-label"><span className="route-key" /> 방문 순서</span>
                 <label><span className="sr-only">이동 수단</span>
@@ -904,6 +936,31 @@ export function Itinerary({ user }: { user: User }) {
           </button>
         ))}
       </nav>
+
+      <dialog ref={expandedMap} className="expanded-map" aria-label="전체화면 일정 지도" onCancel={(event) => {
+        event.preventDefault();
+        closeExpandedMap();
+      }}>
+        {mapIsExpanded && trip && (
+          <>
+            <div className="expanded-map-bar">
+              <div className="day-tabs" ref={expandedTabs} role="group" aria-label="지도 날짜 선택">
+                {days.map((day, i) => (
+                  <button type="button" key={day.id} aria-current={day.id === mapDay?.id ? "date" : undefined}
+                    onClick={() => { setExpandedDay(day.id); setActivePlace(null); }}>
+                    <strong>Day {i + 1}</strong>
+                  </button>
+                ))}
+              </div>
+              <button className="icon-button" type="button" aria-label="지도 닫기" autoFocus onClick={closeExpandedMap}>
+                <X size={21} aria-hidden="true" />
+              </button>
+            </div>
+            <TripMap places={mappedPlaces} selected={activePlace} onSelect={setActivePlace}
+              city={trip.city} country={trip.country} center={trip.center} expanded />
+          </>
+        )}
+      </dialog>
 
       <dialog className={`schedule-dialog ${editor?.type === "search" ? "search-dialog" : ""}`} aria-labelledby="dialog-title" ref={dialog} onCancel={(event) => { event.preventDefault(); closeDialog(); }}>
         {editor?.type === "search" && trip ? (

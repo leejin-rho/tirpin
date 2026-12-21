@@ -14,13 +14,14 @@ function loadMaps() {
   return sdk;
 }
 
-export function TripMap({ places, selected, onSelect, city, country, center }: {
+export function TripMap({ places, selected, onSelect, city, country, center, expanded = false }: {
   places: Place[];
   selected: string | null;
   onSelect: (id: string) => void;
   city: string;
   country: string;
   center?: Coordinates;
+  expanded?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const renderedMap = useRef<google.maps.Map | null>(null);
@@ -57,9 +58,9 @@ export function TripMap({ places, selected, onSelect, city, country, center }: {
       mapTypeControl: false,
       streetViewControl: false,
       fullscreenControl: false,
-      gestureHandling: "cooperative",
+      gestureHandling: expanded ? "greedy" : "cooperative",
     });
-  }, [libraries, failed, mapCenter]);
+  }, [libraries, failed, mapCenter, expanded]);
 
   useEffect(() => {
     const map = renderedMap.current;
@@ -97,7 +98,8 @@ export function TripMap({ places, selected, onSelect, city, country, center }: {
         repeat: "14px",
       }],
     });
-    if (route.length > 1) map.fitBounds(bounds, 44);
+    const padding = Math.min(44, Math.floor((container.current?.clientHeight || 220) / 5));
+    if (route.length > 1) map.fitBounds(bounds, padding);
     else {
       map.setCenter(route[0] ?? mapCenter);
       map.setZoom(route.length ? 15 : 12);
