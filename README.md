@@ -1,4 +1,4 @@
-# Tirpin
+# Tripin
 
 두 사람이 사용하는 여행 플래너. 홈에서 여러 여행을 만들고, 일정 탭에서 가장 최근에 본 여행을 연다.
 
@@ -19,7 +19,7 @@ npm run dev
 
 `.env.example`을 `.env.local`로 복사하고 Maps JavaScript API가 사용 설정된 브라우저용 키를 `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`에 입력한다. 운영 환경에서는 허용 웹사이트 및 API를 제한하고, `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID`에 운영용 지도 ID를 설정한다. 개발 시 지도 ID를 비우면 Google의 데모 ID를 사용한다.
 
-키 없이도 일정 편집과 장소별 Google Maps 링크를 사용할 수 있다. 키가 있으면 설정된 좌표에 Tirpin 핀을 표시한다.
+키 없이도 일정 편집과 장소별 Google Maps 링크를 사용할 수 있다. 키가 있으면 설정된 좌표에 Tripin 핀을 표시한다.
 장소 이름·주소 검색에는 같은 Google 프로젝트에서 Places API (New)를, 구간의 실제 도보·자동차 거리에는 Routes API를 사용 설정한다. 지도 안의 점선은 방문 순서를 보여 준다. Routes 연결 전에 좌표가 있는 장소 사이에는 직선 거리를 표시한다. 배포 URL은 `NEXT_PUBLIC_SITE_URL`에 설정하면 공유 이미지 주소에 반영된다.
 
 ```sh

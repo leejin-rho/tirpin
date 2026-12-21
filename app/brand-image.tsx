@@ -2,10 +2,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ImageResponse } from "next/og";
 
-export const wordmarkAspect = 882 / 398;
+export const wordmarkAspect = 870 / 398;
 
 export async function wordmarkSource() {
-  const wordmark = await readFile(join(process.cwd(), "public", "tirpin-wordmark.png"));
+  const wordmark = await readFile(join(process.cwd(), "public", "tripin-wordmark.png"));
   return `data:image/png;base64,${wordmark.toString("base64")}`;
 }
 

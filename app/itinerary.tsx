@@ -3,7 +3,7 @@
 import type { User } from "@supabase/supabase-js";
 import { ArrowUpRight, Bookmark, CalendarDays, GripVertical, House, MapPin, Menu, Pencil, Plus, Users, X } from "lucide-react";
 import Image from "next/image";
-import { type DragEvent, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createTrip, dateLabel, googleMapsUrl, initialWorkspace, movePlace, readWorkspace, reviseTrip, tripDates, tripStatus, type Place, type Trip, type TripDay, workspaceKey } from "./trip";
 import { hasMapsKey, loadGoogleLibrary } from "./google-maps";
 import { formatDistance, segmentKey, straightDistance, useRouteDistances, type Mode } from "./distances";
@@ -16,6 +16,7 @@ import { deleteTripCover, writeTripCover } from "./trip-covers";
 import { resolveDestination, TripDestination, type CitySelection, type Destination } from "./trip-destination";
 import { isGuest, mergeShared, signOut, tripSnapshot, useAccountTrips } from "./trip-sharing";
 import { validInvite } from "./invite-link";
+import { usePlaceReorder } from "./use-place-reorder";
 
 type Editor =
   | { type: "trip" }
@@ -26,10 +27,9 @@ type Editor =
   | { type: "memo"; id: string }
   | { type: "search"; day: string }
   | { type: "add"; day: string; name: string }
-  | { type: "details"; id: string }
-  | { type: "move"; id: string; day: string; position: number };
+  | { type: "details"; id: string };
 type View = "home" | "schedule" | "saved" | "more";
-const editorTitles = { trip: "새 여행", "edit-trip": "여행 수정", share: "일행 초대", join: "여행 참여", "delete-trip": "여행 삭제", memo: "장소 메모", add: "내 장소 추가", details: "일정 정보", move: "날짜 및 순서 변경" };
+const editorTitles = { trip: "새 여행", "edit-trip": "여행 수정", share: "일행 초대", join: "여행 참여", "delete-trip": "여행 삭제", memo: "장소 메모", add: "내 장소 추가", details: "일정 정보" };
 const navItems = [
   { id: "home", label: "홈", icon: House },
   { id: "schedule", label: "일정", icon: CalendarDays },
@@ -73,12 +73,11 @@ export function Itinerary({ user }: { user: User }) {
   const [activeDay, setActiveDay] = useState("");
   const [expandedDay, setExpandedDay] = useState<string | null>(null);
   const [activePlace, setActivePlace] = useState<string | null>(null);
+  const [visiblePlace, setVisiblePlace] = useState<string | null>(null);
   const [view, setView] = useState<View>("home");
   const [compactSchedule, setCompactSchedule] = useState(false);
   const [hideMobileMenu, setHideMobileMenu] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [dragging, setDragging] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [storageError, setStorageError] = useState(false);
   const [formError, setFormError] = useState("");
@@ -167,7 +166,12 @@ export function Itinerary({ user }: { user: User }) {
         const section = document.getElementById(day.id);
         return section && section.getBoundingClientRect().top <= threshold;
       });
-      setActiveDay(current?.id ?? days[0]?.id ?? "");
+      const day = current ?? days[0];
+      setActiveDay(day?.id ?? "");
+      const section = day && document.getElementById(day.id);
+      const rows = section ? Array.from(section.querySelectorAll<HTMLElement>("[data-order-place] .place-row")) : [];
+      const row = rows.findLast((entry) => entry.getBoundingClientRect().top <= threshold) ?? rows[0];
+      setVisiblePlace(row?.closest<HTMLElement>("[data-order-place]")?.dataset.orderPlace ?? null);
     }
 
     function readScroll() {
@@ -227,12 +231,10 @@ export function Itinerary({ user }: { user: User }) {
   const currentPlaces = currentDay?.places ?? emptyPlaces;
   const mapDay = (mapIsExpanded ? days.find((day) => day.id === expandedDay) : undefined) ?? currentDay;
   const mapPlaces = mapDay?.places ?? emptyPlaces;
-  const editedPlaceId = editor?.type === "move" || editor?.type === "memo" || editor?.type === "details" ? editor.id : null;
+  const editedPlaceId = editor?.type === "memo" || editor?.type === "details" ? editor.id : null;
   const editingDay = [...days, ...archivedDays].find((day) => day.places.some((place) => place.id === editedPlaceId));
   const editingPlace = editingDay?.places.find((place) => place.id === editedPlaceId);
   const deletingTrip = editor?.type === "delete-trip" ? workspace.trips.find((item) => item.id === editor.id) : undefined;
-  const destination = editor?.type === "move" && days.find((day) => day.id === editor.day);
-  const positionCount = destination ? destination.places.filter((place) => place.id !== editedPlaceId).length + 1 : 0;
   const allPlaces = new Map([...(trip?.savedPlaces ?? []), ...[...days, ...archivedDays].flatMap((day) => day.places)].map((place) => [place.id, place]));
   const bookmarked = saved.flatMap((id) => allPlaces.get(id) ?? []);
   const onItinerary = view === "schedule";
@@ -327,6 +329,7 @@ export function Itinerary({ user }: { user: User }) {
 
   const selectPin = useCallback((id: string) => {
     setActivePlace(id);
+    setVisiblePlace(id);
     document.getElementById(`place-${id}`)?.focus();
   }, []);
 
@@ -347,6 +350,7 @@ export function Itinerary({ user }: { user: User }) {
     });
     setActiveDay(next.days[0].id);
     setActivePlace(null);
+    setVisiblePlace(null);
     setEditor(null);
     focusAfter.current = null;
     changeView("schedule");
@@ -460,11 +464,6 @@ export function Itinerary({ user }: { user: User }) {
     changeView("home");
   }
 
-  function startMove(place: Place, day: string, position: number) {
-    focusAfter.current = `move-${place.id}`;
-    setEditor({ type: "move", id: place.id, day, position });
-  }
-
   function applyMove(id: string, dayId: string, position: number) {
     updateTrip((item) => {
       const moved = movePlace([...item.days, ...(item.archivedDays ?? [])], id, dayId, position);
@@ -476,49 +475,43 @@ export function Itinerary({ user }: { user: User }) {
     });
     focusAfter.current = `move-${id}`;
     setActiveDay(dayId);
-    setActivePlace(id);
+    setVisiblePlace(id);
     const dayIndex = days.findIndex((day) => day.id === dayId);
     const name = allPlaces.get(id)?.name;
     setAnnouncement(`${name} · Day ${dayIndex + 1} ${position + 1}번째로 이동했어요.`);
     setEditor(null);
   }
 
-  function drop(event: DragEvent, dayId: string, before?: string) {
-    if (!dragging) return;
+  function moveWithKeyboard(event: KeyboardEvent<HTMLButtonElement>, day: TripDay, id: string, order: number) {
+    const offset = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    if (!offset) return;
     event.preventDefault();
-    setDropTarget(null);
-    setDragging(null);
-    if (before === dragging) return;
-    const source = days.find((day) => day.places.some((place) => place.id === dragging));
-    const place = source?.places.find((item) => item.id === dragging);
-    const target = days.find((day) => day.id === dayId);
-    if (!source || !place || !target) return;
-    const others = target.places.filter((item) => item.id !== dragging);
-    const position = before ? others.findIndex((item) => item.id === before) : others.length;
-    if (position < 0) return;
-    if (place.reservation && source.id !== dayId) {
-      startMove(place, dayId, position);
-      return;
+    event.stopPropagation();
+    const index = order + offset;
+    if (index >= 0 && index < day.places.length) {
+      applyMove(id, day.id, index);
+    } else {
+      const adjacent = days[days.indexOf(day) + offset];
+      if (adjacent) applyMove(id, adjacent.id, offset < 0 ? adjacent.places.length : 0);
     }
-    applyMove(dragging, dayId, position);
   }
 
-  function hoverDrop(event: DragEvent, key: string) {
-    if (!dragging) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    setDropTarget(key);
-  }
+  const reorder = usePlaceReorder(mapPanel, (id, target) => {
+    const day = days.find((entry) => entry.id === target.day);
+    if (!day || target.place === id) return;
+    const others = day.places.filter((place) => place.id !== id);
+    const index = target.place ? others.findIndex((place) => place.id === target.place) : others.length;
+    if (index < 0) return;
+    const position = index + (target.after ? 1 : 0);
+    if (day.places[position]?.id !== id) applyMove(id, day.id, position);
+  }, () => setSwipedRow(null));
+  const dragged = reorder.preview;
 
   async function submitEditor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editor || editor.type === "search" || editor.type === "share" || editor.type === "join" || savingTrip) return;
     if (editor.type === "delete-trip") {
       if (deletingTrip) await deleteTrip(deletingTrip);
-      return;
-    }
-    if (editor.type === "move") {
-      applyMove(editor.id, editor.day, editor.position);
       return;
     }
     const form = new FormData(event.currentTarget);
@@ -691,7 +684,7 @@ export function Itinerary({ user }: { user: User }) {
     <>
       <header className="site-header">
         <div className="shell header-inner">
-          <button className="brand" onClick={() => changeView("home")}>Tirpin</button>
+          <button className="brand" onClick={() => changeView("home")}>Tripin</button>
           <nav className="main-nav desktop-nav" aria-label="여행 메뉴">
             {navItems.map(({ id, label, icon: Icon }) => (
               <button key={id} aria-current={view === id ? "page" : undefined} disabled={!storedTrip && id !== "home" && id !== "more"} onClick={() => changeView(id)}>
@@ -790,14 +783,16 @@ export function Itinerary({ user }: { user: User }) {
               <div className="map-header">
                 <div>
                   <h2>일정 지도</h2>
-                  <p aria-live="polite">Day {days.indexOf(currentDay) + 1} · {currentDay.title}</p>
+                  <p aria-live="polite">Day {days.indexOf(currentDay) + 1}
+                    {currentDay.title && !/^Day \d+ 일정$/.test(currentDay.title) && ` · ${currentDay.title}`}
+                  </p>
                 </div>
                 <button className="text-action" type="button" aria-haspopup="dialog" onClick={() => setExpandedDay(currentDay.id)}>
                   지도 크게 보기
                 </button>
               </div>
               {mapIsExpanded ? <div className="map-surface" aria-hidden="true" />
-                : <TripMap key={trip.id} places={mappedPlaces} selected={activePlace} onSelect={selectPin} city={trip.city} country={trip.country} center={trip.center} />}
+                : <TripMap key={trip.id} places={mappedPlaces} selected={visiblePlace} onSelect={selectPin} city={trip.city} country={trip.country} center={trip.center} />}
               <div className="map-caption">
                 <span className="map-caption-label"><span className="route-key" /> 방문 순서</span>
                 <label><span className="sr-only">이동 수단</span>
@@ -809,9 +804,9 @@ export function Itinerary({ user }: { user: User }) {
             </aside>
             <div className="days">
                 {days.map((day, i) => (
-                  <section className="day-section" key={day.id} id={day.id} aria-labelledby={`heading-${day.id}`}>
+                    <section className="day-section" key={day.id} id={day.id} data-order-day={day.id} aria-labelledby={`heading-${day.id}`}>
                     <header className="day-heading">
-                      <div><span>Day {i + 1} <span aria-hidden="true">·</span> {day.label}</span><h2 id={`heading-${day.id}`}>{day.title}</h2></div>
+                      <h2 id={`heading-${day.id}`}>Day {i + 1} <span aria-hidden="true">·</span> {day.label}</h2>
                       <button id={`add-${day.id}`} className="text-action" onClick={() => {
                         focusAfter.current = `add-${day.id}`;
                         setEditor({ type: "search", day: day.id });
@@ -822,15 +817,14 @@ export function Itinerary({ user }: { user: User }) {
                     <div className="day-rows">
                       {day.places.length === 0 && <p className="empty-day muted">아직 일정에 추가한 장소가 없어요.</p>}
                       {day.places.map((place, order) => (
-                        <div key={place.id} className={`place-item ${activePlace === place.id ? "place-active" : ""} ${dropTarget === place.id ? "drop-target" : ""}`}
-                          onDragOver={(event) => hoverDrop(event, place.id)}
-                          onDrop={(event) => drop(event, day.id, place.id)}>
+                        <div key={place.id} data-order-place={place.id}
+                          className={`place-item ${activePlace === place.id ? "place-active" : ""} ${dragged?.place === place.id ? "drag-source" : ""} ${dragged?.target?.place === place.id ? (dragged.target.after ? "drop-after" : "drop-target") : ""}`}>
                           <SwipeReveal open={swipedRow === `place-${place.id}`}
                             onOpenChange={(open) => setSwipedRow(open ? `place-${place.id}` : null)}
                             deleteLabel={`${place.name} 일정에서 삭제`} onDelete={() => removePlace(day, place, order)}>
                             <div className="place-row">
                               <button id={`place-${place.id}`} className="place-button" aria-keyshortcuts="Delete ArrowLeft" aria-pressed={activePlace === place.id}
-                                onClick={() => { setActivePlace(activePlace === place.id ? null : place.id); setActiveDay(day.id); }}>
+                                onClick={() => { setActivePlace(activePlace === place.id ? null : place.id); setVisiblePlace(place.id); setActiveDay(day.id); }}>
                                 <span className="place-marker"><span className="place-number">{order + 1}</span>
                                   {place.time && <time className="place-time">{place.time}</time>}</span>
                                 <span className="place-copy"><strong>{placeName(place, resolved)}</strong>
@@ -839,14 +833,14 @@ export function Itinerary({ user }: { user: User }) {
                                     : place.custom && <small>내 장소</small>}</span>
                               </button>
                               {placeLinks(place)}
-                              <button id={`move-${place.id}`} className="icon-button drag-button" aria-label={`${place.name} 날짜 및 순서 변경`}
-                                draggable onClick={() => startMove(place, day.id, order)}
-                                onDragStart={(event) => {
-                                  event.dataTransfer.setData("text/plain", place.id);
-                                  event.dataTransfer.effectAllowed = "move";
-                                  setDragging(place.id);
-                                }}
-                                onDragEnd={() => { setDragging(null); setDropTarget(null); }}>
+                              <button id={`move-${place.id}`} className="icon-button drag-button" type="button"
+                                aria-label={`${place.name} 날짜 및 순서 변경`} aria-keyshortcuts="ArrowUp ArrowDown"
+                                onPointerDown={(event) => reorder.start(event, place.id, placeName(place, resolved))}
+                                onPointerMove={reorder.move}
+                                onPointerUp={(event) => reorder.finish(event)}
+                                onPointerCancel={(event) => reorder.finish(event, true)}
+                                onLostPointerCapture={(event) => reorder.finish(event, true)}
+                                onKeyDown={(event) => moveWithKeyboard(event, day, place.id, order)}>
                                 <GripVertical size={19} aria-hidden="true" />
                               </button>
                             </div>
@@ -880,8 +874,7 @@ export function Itinerary({ user }: { user: User }) {
                         </div>
                       ))}
                     </div>
-                    <div className={dropTarget === day.id ? "drop-end drop-target" : "drop-end"}
-                      onDragOver={(event) => hoverDrop(event, day.id)} onDrop={(event) => drop(event, day.id)} />
+                    <div className={dragged?.target?.day === day.id && !dragged.target.place ? "drop-end drop-target" : "drop-end"} />
                   </section>
                 ))}
                 {archivedDays.length > 0 && (
@@ -894,7 +887,7 @@ export function Itinerary({ user }: { user: User }) {
                           <div key={place.id} className="archive-row">
                             <span>{placeName(place, resolved)}</span>
                             <button id={`move-${place.id}`} type="button" className="text-action"
-                              onClick={() => startMove(place, currentDay.id, currentDay.places.length)}>일정으로 이동</button>
+                              onClick={() => applyMove(place.id, currentDay.id, currentDay.places.length)}>일정으로 이동</button>
                           </div>
                         ))}
                       </div>
@@ -928,6 +921,8 @@ export function Itinerary({ user }: { user: User }) {
           </div>
         )}
       </main>
+
+      {dragged && <div className="drag-preview" aria-hidden="true" style={{ left: dragged.x, top: dragged.y }}>{dragged.name}</div>}
 
       <nav className={`main-nav mobile-nav${view === "schedule" && hideMobileMenu ? " mobile-nav-stowed" : ""}`} aria-label="여행 메뉴">
         {navItems.map(({ id, label, icon: Icon }) => (
@@ -1059,27 +1054,7 @@ export function Itinerary({ user }: { user: User }) {
                   center={trip?.center} selected={placeAddress} onSelect={setPlaceAddress} />}
                 {formError && <p className="muted" role="alert">{formError}</p>}
               </div>
-            ) : (
-              <div className="dialog-fields">
-                <p>{editingPlace?.name}</p>
-                <label>이동할 날짜
-                  <select autoFocus value={editor.day} onChange={(event) => {
-                    const day = days.find((item) => item.id === event.target.value);
-                    if (day) setEditor({ ...editor, day: day.id, position: day.places.filter((place) => place.id !== editor.id).length });
-                  }}>
-                    {days.map((day, i) => <option key={day.id} value={day.id}>Day {i + 1} · {day.label}</option>)}
-                  </select>
-                </label>
-                <label>이동할 순서
-                  <select value={editor.position} onChange={(event) => setEditor({ ...editor, position: Number(event.target.value) })}>
-                    {Array.from({ length: positionCount }, (_, i) => (
-                      <option value={i} key={i}>{i + 1}번째{i === positionCount - 1 ? " · 맨 끝" : ""}</option>
-                    ))}
-                  </select>
-                </label>
-                {editingPlace?.reservation && editor.day !== editingDay?.id && <p className="muted">여행 일정만 이동해요. 실제 예약 날짜는 예약처에서 확인해 주세요.</p>}
-              </div>
-            )}
+            ) : null}
             <div className="dialog-actions">
               {editor.type === "edit-trip" && storedTrip && (
                 <button type="button" className="text-action text-danger trip-dialog-delete" disabled={savingTrip}
@@ -1087,7 +1062,7 @@ export function Itinerary({ user }: { user: User }) {
               )}
               <button className="text-action" type="button" disabled={savingTrip} autoFocus={editor.type === "delete-trip"} onClick={() => setEditor(null)}>취소</button>
               <button className={`text-action ${editor.type === "delete-trip" ? "text-danger" : ""}`} type="submit" disabled={savingTrip}>
-                {savingTrip ? "저장 중…" : { add: "일정에 추가", move: "이동", memo: "저장", details: "저장", trip: "여행 만들기", "edit-trip": "저장", "delete-trip": isGuest(deletingTrip) ? "여행 나가기" : "여행 삭제" }[editor.type]}
+                {savingTrip ? "저장 중…" : { add: "일정에 추가", memo: "저장", details: "저장", trip: "여행 만들기", "edit-trip": "저장", "delete-trip": isGuest(deletingTrip) ? "여행 나가기" : "여행 삭제" }[editor.type]}
               </button>
             </div>
           </form>

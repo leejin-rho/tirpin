@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { ImageResponse } from "next/og";
 import { wordmarkAspect, wordmarkSource } from "./brand-image";
 
-export const alt = "Tirpin 여행 플래너와 누워 있는 판다";
+export const alt = "Tripin 여행 플래너와 누워 있는 판다";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
