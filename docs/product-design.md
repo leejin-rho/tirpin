@@ -1,10 +1,10 @@
-# Tirpin 1차 서비스 설계
+# 트리핀(Tripin) 1차 서비스 설계
 
 2026-12-20 · 설계 초안. 가계부·정산 제외와 §4의 일정·지도 동작은 사용자 확정 사항이며, 나머지 제품 정책과 단계 배치는 검토안이다.
 
 ## 1. 서비스 전체 구조와 핵심 컨셉
 
-Tirpin은 두 사람이 후보 장소를 모으고, 같은 여행 일정에 배치하고, 현지에서 다음 목적지와 예약을 바로 확인하는 비공개 웹 플래너다. 첫 여행은 시드니이며, 여행별로 도시·현지 날짜·시간대·통화를 설정해 다음 여행에도 재사용한다. 계획할 때는 데스크톱에서 일정과 지도를 나란히 보고, 현지에서는 모바일에서 오늘 일정과 길찾기를 빠르게 연다. 한국어 화면을 기본으로 하고 장소명과 주소는 현지 표기도 열람할 수 있게 설계한다.
+Tripin은 두 사람이 후보 장소를 모으고, 같은 여행 일정에 배치하고, 현지에서 다음 목적지와 예약을 바로 확인하는 비공개 웹 플래너다. 첫 여행은 시드니이며, 여행별로 도시·현지 날짜·시간대·통화를 설정해 다음 여행에도 재사용한다. 계획할 때는 데스크톱에서 일정과 지도를 나란히 보고, 현지에서는 모바일에서 오늘 일정과 길찾기를 빠르게 연다. 한국어 화면을 기본으로 하고 장소명과 주소는 현지 표기도 열람할 수 있게 설계한다.
 
 - **여행 전**에는 저장 장소, 날짜별 일정, 예약, 체크리스트, 자료를 한 여행에 모은다.
 - **여행 중**에는 현지 날짜 기준 오늘 일정, 다음 목적지, 예약 확인, 길찾기를 앞에 둔다.
@@ -20,7 +20,7 @@ Tirpin은 두 사람이 후보 장소를 모으고, 같은 여행 일정에 배�
 - 현지 환율 정보와 독립 통화 계산기, 항공권·숙소·입장료·액티비티 참고 가격, 예약 금액과 결제 여부, 예약 확인서와 관련 첨부, 장소·일정의 자유 메모는 유지한다. 참고 가격과 예약 금액은 해당 카드와 상세 화면에서 확인한다. 환율 계산 결과는 계산기 화면에 일시 표시하며 집계·정산으로 이어지는 데이터 흐름은 두지 않는다.
 - 비교 매트릭스 상태는 **MVP 제안**, **후속 구현 제안**, **의사결정 대기**, **사용자 승인 후 제외**로 기록한다. 원문의 초기 제외 목록에서 실제 트리플 기능에 해당하거나 해당 가능성이 있는 항목은 의사결정 대기로 다룬다.
 
-| 트리플 비교 항목 | Tirpin 적용안 | 상태 |
+| 트리플 비교 항목 | Tripin 적용안 | 상태 |
 | --- | --- | --- |
 | 여행홈·여행 목록·날짜별 일정·지도 | 여러 여행, 준비/여행 중 홈, 현지 날짜 타임라인, 지도 연동 | MVP 제안 |
 | 장소 검색·저장·일행 초대 | 검색·수동 등록·공동 저장, 두 계정이 같은 여행 편집 | MVP 제안. 여행별 초대 방식은 의사결정 대기 |
@@ -91,7 +91,7 @@ flowchart LR
 | 여행 도구 | /trips/{tripId}/tools | 현지 환율·환산, 날씨·시차·번역 배치 후보 |
 | 더보기 · 설정 | /trips/{tripId}/more, /trips/{tripId}/settings | 예약·준비물·메모·도구 진입, 멤버, 보관, 내보내기, 복원, 로그아웃 |
 
-모바일 하단 메뉴는 **홈 · 일정 · 저장 · 더보기**를 기준으로 한다. 홈에서 여행 리스트를 보고 여행을 만들거나 선택한다. 새 여행의 대표 사진은 직접 업로드할 수 있으며, 목적지는 Google Places 도시 검색에서 선택한다. 상단의 여행 수정에서 제목과 기간을 바꾸고, 범위 밖 일정은 따로 보존한다. 더보기에는 계정 정보를 표시한다. 여행을 선택하면 즉시 일정 탭에 열리고 최근 여행으로 저장된다. 지도는 일정에서 크게 열 수 있다. 일정 화면은 지도 아래에 모든 날짜의 일정을 연속 배치한다. 상단 날짜 탭은 해당 날짜의 시작점으로 스크롤하며, 수동 스크롤에 맞춰 활성 날짜를 갱신한다. 날짜 탭과 지도는 일정 상단에 고정하고 그 아래에서 일정 목록을 스크롤한다. 선택하거나 스크롤로 도달한 날짜의 Tirpin 핀과 방문 순서를 지도에 표시한다. 각 장소 행에서 해당 장소를 Google Maps로 바로 열 수 있다. 시각은 선택 항목이다. 장소 사이에 도보 또는 자동차 경로 거리를 표시하고, 경로가 없으면 좌표가 있는 구간의 직선 거리를 구분해 표시한다. 장소 메모는 일정 행 아래에 ㄴ자 들여쓰기로 표시한다. 장소 행을 왼쪽으로 밀어 일정에서 삭제하고 되돌릴 수 있다. Google Maps에서 확인되는 장소 분류를 표시하며 직접 만든 장소에는 내 장소 라벨을 쓴다. 홈과 연결된 일정에서 예약 확인서를 바로 열 수 있다. 데스크톱은 왼쪽 메뉴, 가운데 목록·편집, 오른쪽 지도 구성을 제안한다. 지도 로딩 실패나 위치 권한 거부 상태에서도 일정 목록과 외부 길찾기를 사용할 수 있게 설계한다.
+모바일 하단 메뉴는 **홈 · 일정 · 저장 · 더보기**를 기준으로 한다. 홈에서 여행 리스트를 보고 여행을 만들거나 선택한다. 새 여행의 대표 사진은 직접 업로드할 수 있으며, 목적지는 Google Places 도시 검색에서 선택한다. 상단의 여행 수정에서 제목과 기간을 바꾸고, 범위 밖 일정은 따로 보존한다. 더보기에는 계정 정보를 표시한다. 여행을 선택하면 즉시 일정 탭에 열리고 최근 여행으로 저장된다. 지도는 일정에서 크게 열 수 있다. 일정 화면은 지도 아래에 모든 날짜의 일정을 연속 배치한다. 상단 날짜 탭은 해당 날짜의 시작점으로 스크롤하며, 수동 스크롤에 맞춰 활성 날짜를 갱신한다. 날짜 탭과 지도는 일정 상단에 고정하고 그 아래에서 일정 목록을 스크롤한다. 선택하거나 스크롤로 도달한 날짜의 Tripin 핀과 방문 순서를 지도에 표시한다. 각 장소 행에서 해당 장소를 Google Maps로 바로 열 수 있다. 시각은 선택 항목이다. 장소 사이에 도보 또는 자동차 경로 거리를 표시하고, 경로가 없으면 좌표가 있는 구간의 직선 거리를 구분해 표시한다. 장소 메모는 일정 행 아래에 ㄴ자 들여쓰기로 표시한다. 장소 행을 왼쪽으로 밀어 일정에서 삭제하고 되돌릴 수 있다. Google Maps에서 확인되는 장소 분류를 표시하며 직접 만든 장소에는 내 장소 라벨을 쓴다. 홈과 연결된 일정에서 예약 확인서를 바로 열 수 있다. 데스크톱은 왼쪽 메뉴, 가운데 목록·편집, 오른쪽 지도 구성을 제안한다. 지도 로딩 실패나 위치 권한 거부 상태에서도 일정 목록과 외부 길찾기를 사용할 수 있게 설계한다.
 
 ## 5. 핵심 사용자 시나리오
 
@@ -137,7 +137,7 @@ flowchart LR
 | --- | --- |
 | Next.js App Router · TypeScript · Tailwind CSS · shadcn/ui | 단일 웹 앱에 적합하다. 지도와 드래그 등 브라우저 상호작용은 클라이언트에서, 사용자 세션 검증 및 부가 API 호출은 서버에서 처리한다. 구체 버전과 패키지 호환성은 구현 시작 시 고정한다. [Next.js PWA 가이드](https://nextjs.org/docs/app/guides/progressive-web-apps) |
 | Supabase Auth · PostgreSQL · Storage · Realtime | 인증·권한·트랜잭션·파일·알림을 한 백엔드에서 운영할 수 있다. 비공개 채널에 여행 ID와 변경 신호를 전송하고 사용자가 RLS를 거쳐 데이터를 다시 읽는 방식을 제안한다. 비공개 파일은 사용자 인증 다운로드를 기본 후보로 둔다. [Realtime 가이드](https://supabase.com/docs/guides/realtime/subscribing-to-database-changes) · [RLS 가이드](https://supabase.com/docs/guides/database/postgres/row-level-security) · [Storage 접근 제어](https://supabase.com/docs/guides/storage/security/access-control) |
-| Google Maps JS · Places (New) · Routes | 기본 지도는 Google Maps JavaScript API를 사용한다. Tirpin의 번호 핀과 동선을 겹쳐 표시한다. Places (New)와 Routes는 단계별 연동 후보다. 지도를 필요할 때 한 번 로드하고, Places는 서버의 고정 Field Mask를 사용한다. Routes는 Phase 2에서 구간 단위 테스트 후 최소 기능을 적용한다. Geocoding은 주소 직접 입력에서 필요한지 검증한다. Embed는 일정별 자체 마커·선택 동기화가 필요한 핵심 지도와 요구가 다르며, 보조 지도 후보로 검토한다. 외부 길찾기는 Maps URLs를 쓴다. [Maps JS 과금](https://developers.google.com/maps/documentation/javascript/usage-and-billing) · [Places 과금](https://developers.google.com/maps/documentation/places/web-service/usage-and-billing) · [Routes 과금](https://developers.google.com/maps/documentation/routes/usage-and-billing) · [Maps URLs](https://developers.google.com/maps/documentation/urls/get-started) |
+| Google Maps JS · Places (New) · Routes | 기본 지도는 Google Maps JavaScript API를 사용한다. Tripin의 번호 핀과 동선을 겹쳐 표시한다. Places (New)와 Routes는 단계별 연동 후보다. 지도를 필요할 때 한 번 로드하고, Places는 서버의 고정 Field Mask를 사용한다. Routes는 Phase 2에서 구간 단위 테스트 후 최소 기능을 적용한다. Geocoding은 주소 직접 입력에서 필요한지 검증한다. Embed는 일정별 자체 마커·선택 동기화가 필요한 핵심 지도와 요구가 다르며, 보조 지도 후보로 검토한다. 외부 길찾기는 Maps URLs를 쓴다. [Maps JS 과금](https://developers.google.com/maps/documentation/javascript/usage-and-billing) · [Places 과금](https://developers.google.com/maps/documentation/places/web-service/usage-and-billing) · [Routes 과금](https://developers.google.com/maps/documentation/routes/usage-and-billing) · [Maps URLs](https://developers.google.com/maps/documentation/urls/get-started) |
 | Vercel Hobby · GitHub | 개인·비상업 프로젝트에 적합한 배포 후보다. 운영 연결 전에 저장소 소유 형태, 프리뷰 도메인과 OAuth 리디렉션, 무료 한도를 확인한다. Supabase 무료 플랜의 비활성 일시 중지와 자동 백업 미제공을 운영 계획에 반영한다. [Vercel Hobby](https://vercel.com/docs/plans/hobby) · [Supabase 요금표](https://supabase.com/pricing) |
 | PWA · 환율 | PWA는 설치와 오프라인을 단계 적용한다. 환율은 ECB의 AUD·KRW 기준값을 같은 발표일의 EUR 기준으로 교차 환산하는 방식을 검토한다. 발표일·출처를 화면에 표시하고 이용 가능한 통화 범위와 갱신 실패 동작을 검증한다. [Next.js PWA 가이드](https://nextjs.org/docs/app/guides/progressive-web-apps) · [ECB 기준환율](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.ga.html) |
 
@@ -180,4 +180,4 @@ flowchart LR
 | 4 | 지도 결제 계정과 한도 도달 UX | Google 사용량 기반 결제 등록을 승인할 수 있다면 무료 한도와 별도 쿼터 기준으로 설계한다. 등록 없이 운영해야 하면 Maps URLs와 자체 작성 장소를 이용하는 흐름 또는 지도·검색 제공사 변경을 검토한다. |
 | 5 | 가격·환율 정보의 제공 방식 | 수동 참고 가격, 공식 출처 링크, 일 단위 기준환율을 초기안으로 제안한다. 자동 가격 조회나 더 빠른 갱신이 필요하면 공급 권한과 비용을 먼저 검증한다. |
 | 6 | 예약 변경·오프라인 보관 | 일정 순서 변경 시 시각 유지, 연결 예약에 영향이 있는 변경은 확인 후 적용하는 방식을 우선 제안한다. 오프라인에서 예약 번호·확인서까지 열 수 있어야 하는지, 기기별 저장 허용 범위를 결정한다. |
-| 7 | 기존 데이터와 복원 범위 | 기존 트리플 일정 가져오기가 필요한지와 확보 가능한 파일 형식을 확인한다. Tirpin 백업에는 지원 엔티티와 파일의 복원 우선순위, 삭제 후 복구 기간을 정한다. |
+| 7 | 기존 데이터와 복원 범위 | 기존 트리플 일정 가져오기가 필요한지와 확보 가능한 파일 형식을 확인한다. Tripin 백업에는 지원 엔티티와 파일의 복원 우선순위, 삭제 후 복구 기간을 정한다. |
