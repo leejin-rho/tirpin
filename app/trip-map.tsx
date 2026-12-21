@@ -14,7 +14,7 @@ function loadMaps() {
   return sdk;
 }
 
-export function TripMap({ places, selected, onSelect, city, country, center, expanded = false, followPlace = false }: {
+export function TripMap({ places, selected, onSelect, city, country, center, expanded = false }: {
   places: Place[];
   selected: string | null;
   onSelect: (id: string) => void;
@@ -22,10 +22,10 @@ export function TripMap({ places, selected, onSelect, city, country, center, exp
   country: string;
   center?: Coordinates;
   expanded?: boolean;
-  followPlace?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const renderedMap = useRef<google.maps.Map | null>(null);
+  const fittedRoute = useRef<string>(undefined);
   const overlays = useRef<Array<{ marker: google.maps.marker.AdvancedMarkerElement; pin: HTMLSpanElement; place: Place }>>([]);
   const [libraries, setLibraries] = useState<[google.maps.MapsLibrary, google.maps.MarkerLibrary]>();
   const [failed, setFailed] = useState(false);
@@ -99,11 +99,15 @@ export function TripMap({ places, selected, onSelect, city, country, center, exp
         repeat: "14px",
       }],
     });
-    const padding = Math.min(44, Math.floor((container.current?.clientHeight || 220) / 5));
-    if (route.length > 1) map.fitBounds(bounds, padding);
-    else {
-      map.setCenter(route[0] ?? mapCenter);
-      map.setZoom(route.length ? 15 : 12);
+    const view = route.length ? JSON.stringify(route) : JSON.stringify(mapCenter);
+    if (view !== fittedRoute.current) {
+      fittedRoute.current = view;
+      const padding = Math.min(44, Math.floor((container.current?.clientHeight || 220) / 5));
+      if (route.length > 1 && !bounds.getNorthEast().equals(bounds.getSouthWest())) map.fitBounds(bounds, padding);
+      else {
+        map.setCenter(route[0] ?? mapCenter);
+        map.setZoom(route.length ? 15 : 12);
+      }
     }
     return () => {
       registrations.forEach((remove) => remove());
@@ -121,22 +125,6 @@ export function TripMap({ places, selected, onSelect, city, country, center, exp
       marker.zIndex = active ? 10 : null;
     }
   }, [selected, places, libraries, failed]);
-
-  useEffect(() => {
-    const map = renderedMap.current;
-    const position = places.find((place) => place.id === selected)?.position;
-    if (!map || !followPlace || failed || !position) return;
-
-    const timer = window.setTimeout(() => {
-      const zoom = Math.max(16, map.getZoom() ?? 0);
-      if (map.getZoom() === zoom && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        map.panTo(position);
-      } else {
-        map.moveCamera({ center: position, zoom });
-      }
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [followPlace, selected, places, libraries, failed]);
 
   const fallback = !hasMapsKey || failed || !mapCenter;
 

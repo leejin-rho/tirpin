@@ -88,7 +88,6 @@ export function Itinerary({ user }: { user: User }) {
   const [view, setView] = useState<View>("home");
   const [compactSchedule, setCompactSchedule] = useState(false);
   const [hideMobileMenu, setHideMobileMenu] = useState(false);
-  const [orderEditing, setOrderEditing] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [storageError, setStorageError] = useState(false);
@@ -106,7 +105,7 @@ export function Itinerary({ user }: { user: User }) {
   const planner = useRef<HTMLDivElement>(null);
   const draggingPlace = useRef(false);
   const tabs = useRef<HTMLDivElement>(null);
-  const mapPanel = useRef<HTMLElement>(null);
+  const scheduleOverview = useRef<HTMLDivElement>(null);
   const expandedMap = useRef<HTMLDialogElement>(null);
   const expandedTabs = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -168,13 +167,13 @@ export function Itinerary({ user }: { user: User }) {
   }, [activeDay, days]);
 
   useEffect(() => {
-    if (view !== "schedule" || !planner.current || !mapPanel.current) return;
+    if (view !== "schedule" || !planner.current || !scheduleOverview.current) return;
     const schedule = planner.current;
-    const map = mapPanel.current;
+    const overview = scheduleOverview.current;
     let lastY = window.scrollY;
 
     function selectVisibleDay() {
-      const threshold = map.getBoundingClientRect().bottom + 18;
+      const threshold = overview.getBoundingClientRect().bottom + 8;
       const current = days.findLast((day) => {
         const section = document.getElementById(day.id);
         return section && section.getBoundingClientRect().top <= threshold;
@@ -201,7 +200,7 @@ export function Itinerary({ user }: { user: User }) {
     readScroll();
     window.addEventListener("scroll", readScroll, { passive: true });
     const resize = new ResizeObserver(readScroll);
-    resize.observe(map);
+    resize.observe(overview);
     return () => {
       window.removeEventListener("scroll", readScroll);
       resize.disconnect();
@@ -328,10 +327,9 @@ export function Itinerary({ user }: { user: User }) {
     setActiveDay(id);
     setSwipedRow(null);
     const section = document.getElementById(id);
-    const map = mapPanel.current;
-    if (section && map) {
-      const pinnedHeight = Number.parseFloat(getComputedStyle(map).top) + map.offsetHeight;
-      window.scrollTo({ top: window.scrollY + section.getBoundingClientRect().top - pinnedHeight - 12 });
+    const overview = scheduleOverview.current;
+    if (section && overview) {
+      window.scrollTo({ top: window.scrollY + section.getBoundingClientRect().top - overview.offsetHeight });
     }
   }
 
@@ -351,7 +349,6 @@ export function Itinerary({ user }: { user: User }) {
     if (next === "home") setToday(new Date());
     setSwipedRow(null);
     setExpandedDay(null);
-    setOrderEditing(false);
     setCompactSchedule(false);
     setHideMobileMenu(false);
     setView(next);
@@ -511,7 +508,7 @@ export function Itinerary({ user }: { user: User }) {
     }
   }
 
-  const reorder = usePlaceReorder(planner, mapPanel, (id, target) => {
+  const reorder = usePlaceReorder(planner, scheduleOverview, (id, target) => {
     const move = positionForDrop(days, id, target);
     if (move) applyMove(id, move.day, move.position);
   }, () => {
@@ -792,10 +789,10 @@ export function Itinerary({ user }: { user: User }) {
             )) : <p className="muted">일정에서 장소를 선택하고 저장하면 여기에 모여요.</p>}
           </section>
         ) : trip && currentDay && (
-          <div className={`planner${compactSchedule ? " planner-compact" : ""}${orderEditing ? " planner-ordering" : ""}`} ref={planner}
+          <div className={`planner${compactSchedule ? " planner-compact" : ""}`} ref={planner}
             onPointerMove={reorder.move} onPointerUp={(event) => reorder.finish(event)}
             onPointerCancel={(event) => reorder.finish(event, true)} onLostPointerCapture={(event) => reorder.finish(event, true)}>
-            <div className="schedule-tabs-bar">
+            <div className="schedule-overview" ref={scheduleOverview}>
               <div className="day-tabs" ref={tabs} role="group" aria-label="여행 날짜로 이동">
                 {days.map((day, i) => (
                   <button key={day.id} aria-current={day.id === activeDay ? "date" : undefined} onClick={() => jumpToDay(day.id)}>
@@ -803,31 +800,26 @@ export function Itinerary({ user }: { user: User }) {
                   </button>
                 ))}
               </div>
-              <button className="text-action order-toggle" type="button" aria-pressed={orderEditing} onClick={() => {
-                setOrderEditing(!orderEditing);
-                setSwipedRow(null);
-                setActivePlace(null);
-              }}>{orderEditing ? "완료" : "순서 편집"}</button>
+              <aside className="map-panel" aria-label="여행 지도">
+                <div className="map-header">
+                  <h2>일정 지도</h2>
+                  <button className="text-action" type="button" aria-haspopup="dialog" onClick={() => setExpandedDay(currentDay.id)}>
+                    지도 크게 보기
+                  </button>
+                </div>
+                {mapIsExpanded ? <div className="map-surface" aria-hidden="true" />
+                  : <TripMap key={trip.id} places={mappedPlaces} selected={visiblePlace} onSelect={selectPin}
+                    city={trip.city} country={trip.country} center={trip.center} />}
+                <div className="map-caption">
+                  <span className="map-caption-label"><span className="route-key" /> 방문 순서</span>
+                  <label><span className="sr-only">이동 수단</span>
+                    <select value={mode} onChange={(event) => setMode(event.target.value as Mode)}>
+                      <option value="WALKING">도보</option><option value="DRIVING">자동차</option>
+                    </select>
+                  </label>
+                </div>
+              </aside>
             </div>
-            <aside className="map-panel" aria-label="여행 지도" ref={mapPanel}>
-              <div className="map-header">
-                <h2>일정 지도</h2>
-                <button className="text-action" type="button" aria-haspopup="dialog" onClick={() => setExpandedDay(currentDay.id)}>
-                  지도 크게 보기
-                </button>
-              </div>
-              {mapIsExpanded ? <div className="map-surface" aria-hidden="true" />
-                : <TripMap key={trip.id} places={mappedPlaces} selected={visiblePlace} onSelect={selectPin}
-                  city={trip.city} country={trip.country} center={trip.center} followPlace={!orderEditing && !dragged} />}
-              <div className="map-caption">
-                <span className="map-caption-label"><span className="route-key" /> 방문 순서</span>
-                <label><span className="sr-only">이동 수단</span>
-                  <select value={mode} onChange={(event) => setMode(event.target.value as Mode)}>
-                    <option value="WALKING">도보</option><option value="DRIVING">자동차</option>
-                  </select>
-                </label>
-              </div>
-            </aside>
             <div className="days">
                 {displayedDays.map((day, i) => (
                     <section className="day-section" key={day.id} id={day.id} data-order-day={day.id} aria-labelledby={`heading-${day.id}`}>
@@ -858,7 +850,7 @@ export function Itinerary({ user }: { user: User }) {
                                     ? <small title="Google Maps 장소 분류">{resolved[place.placeId]?.category}</small>
                                     : place.custom && <small>내 장소</small>}</span>
                               </button>
-                              {!orderEditing && placeLinks(place)}
+                              {placeLinks(place)}
                               <button id={`move-${place.id}`} className="icon-button drag-button" type="button"
                                 aria-label={`${place.name} 날짜 및 순서 변경`} aria-keyshortcuts="ArrowUp ArrowDown"
                                 onPointerDown={(event) => reorder.start(event, place.id)}
@@ -892,7 +884,7 @@ export function Itinerary({ user }: { user: User }) {
                               <button className="text-action text-danger" onClick={() => removePlace(day, place, order)}>일정에서 삭제</button>
                             </div>
                           )}
-                          {!orderEditing && order < day.places.length - 1 && segment(place, day.places[order + 1])}
+                          {order < day.places.length - 1 && segment(place, day.places[order + 1])}
                         </div>
                       ))}
                     </div>

@@ -19,7 +19,7 @@ type Drag = {
 
 export function usePlaceReorder(
   planner: RefObject<HTMLDivElement | null>,
-  map: RefObject<HTMLElement | null>,
+  overview: RefObject<HTMLElement | null>,
   onDrop: (place: string, target: PlaceDrop) => void,
   onStart: () => void,
   onEnd: () => void,
@@ -75,7 +75,7 @@ export function usePlaceReorder(
   function autoScroll() {
     const current = drag.current;
     if (!current?.moved) return;
-    const top = (map.current?.getBoundingClientRect().bottom ?? 0) + 28;
+    const top = (overview.current?.getBoundingClientRect().bottom ?? 0) + 28;
     const bottom = window.innerHeight - 60;
     const speed = current.y < top ? -Math.min(18, Math.ceil((top - current.y) * .2))
       : current.y > bottom ? Math.min(18, Math.ceil((current.y - bottom) * .2)) : 0;
