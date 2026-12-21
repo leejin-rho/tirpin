@@ -14,7 +14,7 @@ function loadMaps() {
   return sdk;
 }
 
-export function TripMap({ places, selected, onSelect, city, country, center, expanded = false }: {
+export function TripMap({ places, selected, onSelect, city, country, center, expanded = false, followPlace = false }: {
   places: Place[];
   selected: string | null;
   onSelect: (id: string) => void;
@@ -22,6 +22,7 @@ export function TripMap({ places, selected, onSelect, city, country, center, exp
   country: string;
   center?: Coordinates;
   expanded?: boolean;
+  followPlace?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const renderedMap = useRef<google.maps.Map | null>(null);
@@ -120,6 +121,22 @@ export function TripMap({ places, selected, onSelect, city, country, center, exp
       marker.zIndex = active ? 10 : null;
     }
   }, [selected, places, libraries, failed]);
+
+  useEffect(() => {
+    const map = renderedMap.current;
+    const position = places.find((place) => place.id === selected)?.position;
+    if (!map || !followPlace || failed || !position) return;
+
+    const timer = window.setTimeout(() => {
+      const zoom = Math.max(16, map.getZoom() ?? 0);
+      if (map.getZoom() === zoom && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        map.panTo(position);
+      } else {
+        map.moveCamera({ center: position, zoom });
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [followPlace, selected, places, libraries, failed]);
 
   const fallback = !hasMapsKey || failed || !mapCenter;
 
