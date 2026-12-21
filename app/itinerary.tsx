@@ -100,6 +100,7 @@ export function Itinerary({ user }: { user: User }) {
   const [sharingBusy, setSharingBusy] = useState(false);
   const [accountError, setAccountError] = useState("");
   const [resolved, setResolved] = useState<Record<string, ResolvedPlace | null>>({});
+  const [placesQuotaReached, setPlacesQuotaReached] = useState(false);
   const [mode, setMode] = useState<Mode>("WALKING");
   const [swipedRow, setSwipedRow] = useState<string | null>(null);
   const [removed, setRemoved] = useState<{ tripId: string; dayId: string; index: number; place: Place } | null>(null);
@@ -111,6 +112,7 @@ export function Itinerary({ user }: { user: User }) {
   const expandedTabs = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const focusAfter = useRef<string | null>(null);
+  const requestedPlaces = useRef(new Set<string>());
   const sync = useAccountTrips(workspace, setWorkspace, user.id, ready);
   const tripConflict = storedTrip?.shared && sync.conflicts.has(storedTrip.shared.id);
 
@@ -262,12 +264,13 @@ export function Itinerary({ user }: { user: User }) {
   const routeDistances = useRouteDistances(currentPlaces, mode, hasMapsKey && onItinerary);
 
   useEffect(() => {
-    if (!onItinerary || !hasMapsKey) return;
-    const missing = [...new Set(mapPlaces.flatMap(({ placeId }) =>
-      placeId && resolved[placeId] === undefined ? [placeId] : []
+    if (!onItinerary || !hasMapsKey || placesQuotaReached) return;
+    const missing = [...new Set([...currentPlaces, ...mapPlaces].flatMap(({ placeId }) =>
+      placeId && resolved[placeId] === undefined && !requestedPlaces.current.has(placeId) ? [placeId] : []
     ))];
     if (!missing.length) return;
-    let current = true;
+    for (const id of missing) requestedPlaces.current.add(id);
+
     void Promise.all(missing.map(async (id): Promise<[string, ResolvedPlace | null]> => {
       try {
         const library = await loadGoogleLibrary("places");
@@ -275,14 +278,16 @@ export function Itinerary({ user }: { user: User }) {
         const place = new library.Place({ id });
         await place.fetchFields({ fields: ["displayName", "location", "primaryTypeDisplayName"] });
         return [id, { name: place.displayName ?? "", position: place.location?.toJSON(), category: place.primaryTypeDisplayName ?? undefined }];
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "RESOURCE_EXHAUSTED") {
+          setPlacesQuotaReached(true);
+        }
         return [id, null];
       }
     })).then((entries) => {
-      if (current) setResolved((previous) => ({ ...previous, ...Object.fromEntries(entries) }));
+      setResolved((previous) => ({ ...Object.fromEntries(entries), ...previous }));
     });
-    return () => { current = false; };
-  }, [onItinerary, mapPlaces, resolved]);
+  }, [onItinerary, currentPlaces, mapPlaces, resolved, placesQuotaReached]);
 
   function updateTrip(update: (current: Trip) => Trip) {
     setWorkspace((current) => ({
@@ -829,6 +834,9 @@ export function Itinerary({ user }: { user: User }) {
               </aside>
             </div>
             <div className="days">
+                {placesQuotaReached && days.some((day) => day.places.some(({ placeId }) => placeId && resolved[placeId] == null)) && (
+                  <p className="storage-notice" role="status">Google 지도 조회 한도에 도달해 일부 장소 분류를 표시할 수 없어요.</p>
+                )}
                 {displayedDays.map((day, i) => (
                     <section className="day-section" key={day.id} id={day.id} data-order-day={day.id} aria-labelledby={`heading-${day.id}`}>
                     <header className="day-heading">
