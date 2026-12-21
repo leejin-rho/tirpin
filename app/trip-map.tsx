@@ -61,6 +61,7 @@ export function TripMap({ places, selected, focusPlace, onSelect, city, country,
       mapTypeControl: false,
       streetViewControl: false,
       fullscreenControl: false,
+      isFractionalZoomEnabled: true,
       gestureHandling: expanded ? "greedy" : "cooperative",
     });
   }, [libraries, failed, mapCenter, expanded]);
@@ -105,7 +106,7 @@ export function TripMap({ places, selected, focusPlace, onSelect, city, country,
     if (view !== fittedRoute.current) {
       fittedRoute.current = view;
       overviewCenter.current = undefined;
-      const padding = Math.min(44, Math.floor((container.current?.clientHeight || 220) / 5));
+      const padding = expanded ? 44 : { top: 14, right: 16, bottom: 28, left: 16 };
       if (route.length > 1 && !bounds.getNorthEast().equals(bounds.getSouthWest())) map.fitBounds(bounds, padding);
       else {
         map.setCenter(route[0] ?? mapCenter);
@@ -118,7 +119,7 @@ export function TripMap({ places, selected, focusPlace, onSelect, city, country,
       overlays.current = [];
       line.setMap(null);
     };
-  }, [libraries, places, onSelect, failed, mapCenter]);
+  }, [libraries, places, onSelect, failed, mapCenter, expanded]);
 
   useEffect(() => {
     if (!libraries || failed) return;

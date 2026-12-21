@@ -700,7 +700,7 @@ export function Itinerary({ user }: { user: User }) {
         <a href={directions.toString()} target="_blank" rel="noopener noreferrer" className="text-action segment-distance"
           aria-label={`${from.name}에서 ${to.name}까지 ${distanceText ? `${label} ${distanceText}` : "거리 확인"} · Google Maps 길찾기`}>
           <strong className="segment-value">{distanceText ?? "–"}</strong>
-          <span className="segment-kind">{distanceText ? label : "거리 확인"}</span>
+          {(!distanceText || actual != null) && <span className="segment-kind">{distanceText ? label : "거리 확인"}</span>}
         </a>
       </div>
     );
