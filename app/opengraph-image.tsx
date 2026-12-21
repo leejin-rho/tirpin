@@ -1,0 +1,38 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { ImageResponse } from "next/og";
+
+export const alt = "Tirpin 여행 플래너와 누워 있는 판다";
+export const size = { width: 1200, height: 630 };
+export const contentType = "image/png";
+
+export default async function OpenGraphImage() {
+  const image = await readFile(join(process.cwd(), "public", "home-sticker.png"));
+  return new ImageResponse(
+    (
+      <div style={{ display: "flex", position: "relative", width: "100%", height: "100%", background: "#fff", color: "#29262a" }}>
+        {Array.from({ length: 150 }, (_, index) => (
+          <div key={index} style={{
+            position: "absolute", left: 22 + (index % 15) * 82,
+            top: 16 + Math.floor(index / 15) * 68, width: 13, height: 13,
+            borderRadius: "50%", background: "#fad6ea",
+          }} />
+        ))}
+        <div style={{
+          position: "absolute", left: 84, top: 92, width: 1032, height: 440,
+          display: "flex", flexDirection: "column", justifyContent: "center", paddingLeft: 84,
+          border: "2px solid #ece7eb", borderRadius: 36, background: "#fff",
+        }}>
+          <div style={{ fontSize: 114, fontWeight: 800, letterSpacing: -6, lineHeight: 1 }}>Tirpin</div>
+          <div style={{ marginTop: 25, fontSize: 30, color: "#625b61" }}>A travel planner for two</div>
+          <div style={{ width: 86, height: 8, borderRadius: 6, background: "#78eff5", marginTop: 36 }} />
+        </div>
+        {/* The PNG is bundled from the local illustration for this generated image. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={`data:image/png;base64,${image.toString("base64")}`} alt="" width={480} height={416}
+          style={{ position: "absolute", left: 695, top: 144, transform: "rotate(5deg)" }} />
+      </div>
+    ),
+    size,
+  );
+}
