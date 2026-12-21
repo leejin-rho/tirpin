@@ -4,6 +4,7 @@ import { createClient, type User } from "@supabase/supabase-js";
 import { type Dispatch, type SetStateAction, useEffect, useEffectEvent, useRef, useState } from "react";
 import { withInvite } from "./invite-link";
 import type { ShareState, Trip, Workspace } from "./trip";
+import { readTripCover } from "./trip-covers";
 
 const endpoint = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -12,7 +13,8 @@ const client = endpoint && publishableKey ? createClient(endpoint, publishableKe
   auth: { flowType: "pkce", detectSessionInUrl: true },
 }) : null;
 
-type Snapshot = Omit<Trip, "id" | "shared" | "coverUpload" | "coverRevision">;
+type LocalCover = Pick<Trip, "coverUpload" | "coverRevision" | "coverDiskPath">;
+type Snapshot = Omit<Trip, "id" | "shared" | keyof LocalCover>;
 export type SharedData = Pick<ShareState, "id" | "invite" | "version" | "members"> & { snapshot: Snapshot };
 
 export function useAccount() {
@@ -54,33 +56,64 @@ export async function signOut() {
 }
 
 export function tripSnapshot(trip: Trip): Snapshot {
-  const { id, shared, coverUpload, coverRevision, ...snapshot } = trip;
+  const { id, shared, coverUpload, coverRevision, coverDiskPath, ...snapshot } = trip;
   return snapshot;
 }
 
-async function rpc<Result>(name: string, args: Record<string, unknown>, accountId: string, signal?: AbortSignal) {
+async function tripAccess(accountId: string) {
   if (!client) throw new Error("Supabase is unavailable");
   const { data: { session }, error: authError } = await client.auth.getSession();
   if (authError) throw authError;
   if (session?.user.id !== accountId) throw new Error("Trip account changed");
+  return { client, authorization: `Bearer ${session.access_token}` };
+}
 
-  const request = client.rpc(name, args).setHeader("Authorization", `Bearer ${session.access_token}`);
+async function rpc<Result>(name: string, args: Record<string, unknown>, accountId: string, signal?: AbortSignal) {
+  const { client, authorization } = await tripAccess(accountId);
+  const request = client.rpc(name, args).setHeader("Authorization", authorization);
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   if (error) throw error;
   return data as Result;
 }
 
 type ListedTrip = SharedData & { local_key: string | null };
+const coverBucket = "tirpin-trip-covers";
+
+export async function downloadTripCover(path: string, accountId: string, signal: AbortSignal) {
+  const { client, authorization } = await tripAccess(accountId);
+  const { data, error } = await client.storage.from(coverBucket).setHeader("Authorization", authorization)
+    .download(path, undefined, { signal, cache: "no-store" });
+  if (error) throw error;
+  return data;
+}
+
+async function uploadTripCover(trip: Trip, shared: ShareState, accountId: string) {
+  const blob = await readTripCover(trip.id);
+  if (!blob) return trip.coverPath;
+  const hash = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+  const key = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const path = `${shared.id}/${key}`;
+  if (path === trip.coverPath) return path;
+
+  const { client, authorization } = await tripAccess(accountId);
+  const { error } = await client.storage.from(coverBucket).upload(path, blob, {
+    contentType: blob.type,
+    headers: { Authorization: authorization },
+  });
+  if (error && error.statusCode !== "409") throw error;
+  return path;
+}
 
 const joinShare = (invite: string, accountId: string) =>
   rpc<SharedData>("tirpin_join_trip", { invite_key: invite }, accountId);
 
-export function mergeShared(trip: Pick<Trip, "id" | "coverUpload" | "coverRevision">, data: SharedData, accountId: string, draft?: Trip): Trip {
+export function mergeShared(trip: Pick<Trip, "id"> & LocalCover, data: SharedData, accountId: string, draft?: Trip): Trip {
   return {
     ...(draft ?? data.snapshot),
     id: trip.id,
     coverUpload: trip.coverUpload,
     coverRevision: trip.coverRevision,
+    coverDiskPath: trip.coverDiskPath,
     shared: { id: data.id, invite: data.invite, members: data.members, version: data.version, accountId, dirty: Boolean(draft) },
   };
 }
@@ -99,18 +132,22 @@ export function useAccountTrips(
   const removedLocalKeys = useRef(new Set<string>());
   const [conflicts, setConflicts] = useState<ReadonlySet<string>>(new Set());
   const [problem, setProblem] = useState<"setup" | "connection">();
+  const [coverProblem, setCoverProblem] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  function acceptWrite(trip: Trip, data: SharedData, sent: string) {
+  function acceptWrite(trip: Trip, data: SharedData, sent: string, coverProcessed = false) {
     setWorkspace((current) => ({
       ...current,
       trips: current.trips.map((item) => {
         if (item.id !== trip.id || (item.shared && (
           item.shared.id !== data.id || item.shared.version > data.version
         ))) return item;
-        const draft = JSON.stringify(tripSnapshot(item)) === sent ? undefined : item;
-        return mergeShared(item, data, accountId, draft);
+        const savedCover = coverProcessed && item.coverRevision === trip.coverRevision;
+        const draft = JSON.stringify(tripSnapshot(item)) === sent ? undefined
+          : coverProcessed ? { ...item, coverPath: data.snapshot.coverPath } : item;
+        return mergeShared(savedCover ? { ...item, coverUpload: false, coverDiskPath: data.snapshot.coverPath } : item,
+          data, accountId, draft);
       }),
     }));
   }
@@ -137,7 +174,7 @@ export function useAccountTrips(
     try {
       const catalog = await rpc<ListedTrip[]>("tirpin_list_trips", {}, accountId, signal);
       if (signal.aborted) return;
-      const knownOnServer = new Set(catalog.map((trip) => trip.id));
+      const serverVersions = new Map(catalog.map((trip) => [trip.id, trip.version]));
       const ownerKeys = new Set(catalog.map((trip) => trip.local_key));
       setWorkspace((current) => {
         const incoming = catalog.filter((row) => !removed.current.has(row.id) && !(
@@ -147,7 +184,7 @@ export function useAccountTrips(
         const byLocalKey = new Map(incoming.flatMap((row) => row.local_key ? [[row.local_key, row] as const] : []));
         const reconciled = current.trips.flatMap((item) => {
           const row = (item.shared && byId.get(item.shared.id)) ?? byLocalKey.get(item.id);
-          if (!row) return item.shared && known.has(item.shared.id) && !knownOnServer.has(item.shared.id) ? [] : [item];
+          if (!row) return item.shared && known.has(item.shared.id) && !serverVersions.has(item.shared.id) ? [] : [item];
           byId.delete(row.id);
           byLocalKey.delete(item.id);
           if (item.shared?.dirty || (item.shared && item.shared.version > row.version)) return [item];
@@ -166,18 +203,36 @@ export function useAccountTrips(
         };
       });
 
+      let failedCover = false;
       for (const trip of trips) {
         if (signal.aborted) return;
         if (deleting.current.has(trip.id)) continue;
         const shared = trip.shared;
-        if (shared ? !shared.dirty || !knownOnServer.has(shared.id) || conflicts.has(shared.id) : ownerKeys.has(trip.id)) continue;
+        if (shared) {
+          const serverVersion = serverVersions.get(shared.id);
+          if (serverVersion === undefined || conflicts.has(shared.id) ||
+            (!shared.dirty && (!trip.coverUpload || shared.version !== serverVersion))) continue;
+        } else if (ownerKeys.has(trip.id)) continue;
         try {
           if (shared) {
             const snapshot = tripSnapshot(trip);
+            let coverProcessed = false;
+            let coverPath = snapshot.coverPath;
+            if (trip.coverUpload && shared.version === serverVersions.get(shared.id)) {
+              try {
+                coverPath = await uploadTripCover(trip, shared, accountId);
+                coverProcessed = true;
+              } catch {
+                failedCover = true;
+                if (!shared.dirty) continue;
+              }
+            }
+            if (signal.aborted || deleting.current.has(trip.id)) continue;
+            const envelope = { ...snapshot, coverPath };
             const data = await rpc<SharedData>("tirpin_update_trip", {
-              trip_key: shared.id, expected_version: shared.version, trip_data: snapshot,
+              trip_key: shared.id, expected_version: shared.version, trip_data: envelope,
             }, accountId, signal);
-            if (!signal.aborted) acceptWrite(trip, data, JSON.stringify(snapshot));
+            if (!signal.aborted) acceptWrite(trip, data, JSON.stringify(snapshot), coverProcessed);
           } else {
             await publish(trip);
           }
@@ -189,6 +244,7 @@ export function useAccountTrips(
           }
         }
       }
+      if (!signal.aborted) setCoverProblem(failedCover);
     } catch (error) {
       failure = (error as { code?: string })?.code === "PGRST202" ? "setup" : "connection";
     } finally {
@@ -262,5 +318,5 @@ export function useAccountTrips(
     return data;
   }
 
-  return { conflicts, problem, loading, refreshing, publish, reload, remove, join };
+  return { conflicts, problem, coverProblem, loading, refreshing, publish, reload, remove, join };
 }

@@ -1,8 +1,9 @@
 "use client";
 
 import { ArrowUpRight, Clock3, MapPin, Plus, Search, X } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import { hasMapsKey, loadGoogleLibrary } from "./google-maps";
+import { type FormEvent, useRef, useState } from "react";
+import { hasMapsKey } from "./google-maps";
+import { usePlaceSuggestions } from "./place-suggestions";
 import { googleMapsUrl, type Coordinates, type Place, type Trip } from "./trip";
 import { TripMap } from "./trip-map";
 
@@ -18,21 +19,20 @@ type Candidate = {
 
 const ignorePin = () => {};
 
-export function PlaceSearch({ trip, onClose, onRemember, onManual, onAdd }: {
+export function PlaceSearch({ trip, onClose, onRemember, onForget, onManual, onAdd }: {
   trip: Trip;
   onClose: () => void;
   onRemember: (query: string) => void;
+  onForget: (query: string) => void;
   onManual: (query: string) => void;
   onAdd: (place: Place, resolved?: ResolvedPlace) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [lookup, setLookup] = useState<{ term: string; results: Candidate[]; failed: boolean }>();
   const [selection, setSelection] = useState<{ candidate: Candidate; details?: ResolvedPlace; pending: boolean }>();
-  const token = useRef<google.maps.places.AutocompleteSessionToken>(null);
   const pickRequest = useRef(0);
   const term = query.trim();
   const enough = term.length >= 2;
-  const matches = lookup?.term === term ? lookup : undefined;
+  const { matches, clear, finish } = usePlaceSuggestions(term, trip.center, !selection);
   const loading = enough && hasMapsKey && !matches && !selection;
   const localMatches: Candidate[] = enough && (!hasMapsKey || matches?.failed) ? Array.from(new Map(
     trip.days.flatMap((day) => day.places)
@@ -41,44 +41,18 @@ export function PlaceSearch({ trip, onClose, onRemember, onManual, onAdd }: {
   ).values()).map((stored) => ({
     id: stored.id, name: stored.name, description: stored.custom ? "내 장소" : undefined, stored,
   } satisfies Candidate)) : [];
-  const results = matches && !matches.failed ? matches.results : localMatches;
-
-  useEffect(() => {
-    if (!enough || !hasMapsKey || selection) return;
-    let current = true;
-    const timer = window.setTimeout(async () => {
-      try {
-        const places = await loadGoogleLibrary("places");
-        if (!places || !current) return;
-        token.current ??= new places.AutocompleteSessionToken();
-        const { suggestions } = await places.AutocompleteSuggestion.fetchAutocompleteSuggestions({
-          input: term,
-          sessionToken: token.current,
-          locationBias: trip.center ? { center: trip.center, radius: 30_000 } : undefined,
-        });
-        if (!current) return;
-        const results = suggestions.flatMap(({ placePrediction }): Candidate[] => placePrediction ? [{
-          id: placePrediction.placeId,
-          name: placePrediction.mainText?.toString() ?? placePrediction.text.toString(),
-          description: placePrediction.secondaryText?.toString(),
-          prediction: placePrediction,
-        }] : []);
-        setLookup({ term, results, failed: false });
-      } catch {
-        if (current) setLookup({ term, results: [], failed: true });
-      }
-    }, 330);
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-    };
-  }, [term, enough, selection, trip.center]);
+  const results: Candidate[] = matches && !matches.failed ? matches.predictions.map((prediction) => ({
+    id: prediction.placeId,
+    name: prediction.mainText?.toString() ?? prediction.text.toString(),
+    description: prediction.secondaryText?.toString(),
+    prediction,
+  })) : localMatches;
 
   function changeQuery(value: string) {
     setQuery(value);
     setSelection(undefined);
     pickRequest.current += 1;
-    if (!value.trim()) token.current = null;
+    if (!value.trim()) clear();
   }
 
   async function choose(candidate: Candidate) {
@@ -89,7 +63,7 @@ export function PlaceSearch({ trip, onClose, onRemember, onManual, onAdd }: {
       return;
     }
     const place = candidate.prediction.toPlace();
-    token.current = null;
+    finish();
     setSelection({ candidate, pending: true });
     try {
       await place.fetchFields({ fields: ["displayName", "location", "primaryTypeDisplayName"] });
@@ -114,6 +88,7 @@ export function PlaceSearch({ trip, onClose, onRemember, onManual, onAdd }: {
       query: candidate.stored?.query ?? [name, trip.city, trip.country].filter(Boolean).join(", "),
       placeId: candidate.prediction ? candidate.id : undefined,
       custom: candidate.stored?.custom,
+      address: candidate.stored?.address,
       position: details?.position,
     }, candidate.prediction ? details : undefined);
   }
@@ -144,7 +119,7 @@ export function PlaceSearch({ trip, onClose, onRemember, onManual, onAdd }: {
             <div><strong>{selection.details?.name ?? selection.candidate.name}</strong>
               {selection.details?.category && <p className="muted">{selection.details.category}</p>}
               {selection.candidate.description && <p className="muted">{selection.candidate.description}</p>}</div>
-            <button type="button" className="text-action" onClick={() => { setLookup(undefined); setSelection(undefined); pickRequest.current += 1; }}>검색 결과</button>
+            <button type="button" className="text-action" onClick={() => { clear(); setSelection(undefined); pickRequest.current += 1; }}>검색 결과</button>
           </div>
           {selection.pending && <p className="muted" role="status">지도 위치를 불러오는 중이에요.</p>}
           {selection.candidate.prediction && selection.details?.position && (
@@ -165,9 +140,16 @@ export function PlaceSearch({ trip, onClose, onRemember, onManual, onAdd }: {
             <>
               <h3>최근 검색</h3>
               <ul>{trip.searches.map((item) => (
-                <li key={item}><button type="button" className="search-result" onClick={() => { changeQuery(item); onRemember(item); }}>
-                  <Clock3 size={16} aria-hidden="true" /><span>{item}</span>
-                </button></li>
+                <li className="recent-search-row" key={item}>
+                  <button type="button" className="search-result" onClick={() => { changeQuery(item); onRemember(item); }}>
+                    <Clock3 size={16} aria-hidden="true" /><span>{item}</span>
+                  </button>
+                  <button type="button" className="icon-button recent-search-remove" aria-label={`${item} 검색 기록 삭제`}
+                    onClick={() => {
+                      onForget(item);
+                      document.getElementById("place-search-query")?.focus();
+                    }}><X size={16} aria-hidden="true" /></button>
+                </li>
               ))}</ul>
             </>
           )}
@@ -188,7 +170,7 @@ export function PlaceSearch({ trip, onClose, onRemember, onManual, onAdd }: {
               {matches?.failed ? <p className="muted" role="status">Google Maps 검색에 연결하지 못했어요.</p>
                 : !hasMapsKey ? <p className="muted">Google Maps 연결 전에는 이 여행에 있는 장소만 검색할 수 있어요.</p>
                 : results.length === 0 ? <p className="muted" role="status">일치하는 장소가 없어요.</p> : null}
-              {matches?.results.length ? <p className="search-attribution">Google Maps</p> : null}
+              {matches?.predictions.length ? <p className="search-attribution">Google Maps</p> : null}
             </>
           )}
           <button type="button" className="text-action manual-place" onClick={() => { onRemember(term); onManual(term); }}>

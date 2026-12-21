@@ -8,6 +8,7 @@ export type Place = {
   memo?: string;
   placeId?: string;
   custom?: boolean;
+  address?: string;
   query: string;
   position?: Coordinates;
   reservation?: boolean;
@@ -53,8 +54,10 @@ export type Trip = {
   end: string;
   timeZone?: string;
   cover?: string;
+  coverPath?: string;
   coverUpload?: boolean;
   coverRevision?: number;
+  coverDiskPath?: string;
   destinationId?: string;
   shared?: ShareState;
   center?: Coordinates;

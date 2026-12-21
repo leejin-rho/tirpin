@@ -8,6 +8,7 @@ import { createTrip, dateLabel, googleMapsUrl, initialWorkspace, movePlace, read
 import { hasMapsKey, loadGoogleLibrary } from "./google-maps";
 import { formatDistance, segmentKey, straightDistance, useRouteDistances, type Mode } from "./distances";
 import { PlaceSearch, type ResolvedPlace } from "./place-search";
+import { PlaceAddressField, type PlaceAddress } from "./place-address";
 import { TripMap } from "./trip-map";
 import { SwipeReveal } from "./swipe-reveal";
 import { CoverField, TripCover } from "./trip-cover";
@@ -39,7 +40,7 @@ const emptyDays: TripDay[] = [];
 const emptyPlaces: Place[] = [];
 
 function mapQuery(place: Place) {
-  return place.custom && place.position ? `${place.position.lat},${place.position.lng}` : place.query;
+  return place.address ?? (place.custom && place.position ? `${place.position.lat},${place.position.lng}` : place.query);
 }
 
 function placeName(place: Place, resolved: Record<string, ResolvedPlace | null>) {
@@ -71,6 +72,7 @@ export function Itinerary({ user }: { user: User }) {
   const [storageError, setStorageError] = useState(false);
   const [formError, setFormError] = useState("");
   const [citySelection, setCitySelection] = useState<CitySelection | null>(null);
+  const [placeAddress, setPlaceAddress] = useState<PlaceAddress | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [savingTrip, setSavingTrip] = useState(false);
   const [sharingBusy, setSharingBusy] = useState(false);
@@ -267,6 +269,10 @@ export function Itinerary({ user }: { user: User }) {
       ...item,
       searches: [value, ...(item.searches ?? []).filter((term) => term.toLocaleLowerCase() !== value.toLocaleLowerCase())].slice(0, 8),
     }));
+  }
+
+  function forgetSearch(query: string) {
+    updateTrip((item) => ({ ...item, searches: item.searches?.filter((term) => term !== query) }));
   }
 
   function appendPlace(dayId: string, place: Place, save = false) {
@@ -543,31 +549,31 @@ export function Itinerary({ user }: { user: User }) {
       setAnnouncement(memo ? "장소 메모를 저장했어요." : "장소 메모를 지웠어요.");
       return;
     }
-    const lat = value("latitude");
-    const lng = value("longitude");
-    if (Boolean(lat) !== Boolean(lng)) {
-      setFormError("위치 좌표를 입력하려면 위도와 경도를 함께 입력해 주세요.");
+    if (!placeAddress && (editor.type === "add" || value("address"))) {
+      setFormError("Google Maps 검색 결과에서 주소를 선택해 주세요.");
       return;
     }
-    const position = lat && lng ? { lat: Number(lat), lng: Number(lng) } : undefined;
     if (editor.type === "details") {
       setDays((current) => current.map((day) => ({
         ...day, places: day.places.map((place) => place.id === editor.id
-          ? { ...place, time: value("time"), position: place.placeId ? place.position : position } : place),
+          ? {
+            ...place, time: value("time"),
+            ...(placeAddress && !place.placeId ? { ...placeAddress, query: placeAddress.address } : {}),
+          } : place),
       })));
       setEditor(null);
       return;
     }
     const name = value("place");
-    if (!name || !trip) return;
+    if (!name || !trip || !placeAddress) return;
     const place: Place = {
       id: crypto.randomUUID(),
       name,
       time: value("time"),
       note: "",
       memo: value("memo"),
-      query: `${name}, ${trip.city}, ${trip.country}`,
-      position,
+      ...placeAddress,
+      query: placeAddress.address,
       custom: true,
     };
     appendPlace(editor.day, place, true);
@@ -627,15 +633,6 @@ export function Itinerary({ user }: { user: User }) {
           <MapPin size={16} aria-hidden="true" />
           <span>지도</span>
         </a>
-      </div>
-    );
-  }
-
-  function coordinates(place?: Place) {
-    return (
-      <div className="field-pair">
-        <label>위도 (선택)<input type="number" name="latitude" min={-90} max={90} step="any" inputMode="decimal" defaultValue={place?.position?.lat} /></label>
-        <label>경도 (선택)<input type="number" name="longitude" min={-180} max={180} step="any" inputMode="decimal" defaultValue={place?.position?.lng} /></label>
       </div>
     );
   }
@@ -712,7 +709,7 @@ export function Itinerary({ user }: { user: User }) {
                       deleteLabel={`${item.name} 여행 삭제`} onDelete={() => confirmTripDeletion(item, `open-trip-${item.id}`)}>
                       <button id={`open-trip-${item.id}`} className="trip-card" aria-keyshortcuts="Delete ArrowLeft" onClick={() => openTrip(item)}>
                         <span className="trip-cover">
-                          <TripCover trip={item} />
+                          <TripCover trip={item} accountId={user.id} />
                         </span>
                         <span className="trip-card-copy">
                           <strong>{item.name}</strong>
@@ -833,9 +830,10 @@ export function Itinerary({ user }: { user: User }) {
                               </button>
                               <button id={`details-${place.id}`} className="text-action" onClick={() => {
                                 setFormError("");
+                                setPlaceAddress(place.address && place.position ? { address: place.address, position: place.position } : null);
                                 focusAfter.current = `details-${place.id}`;
                                 setEditor({ type: "details", id: place.id });
-                              }}>{place.time ? "시간·위치 수정" : "시간 설정"}</button>
+                              }}>{place.placeId ? "시간 설정" : "시간·위치 수정"}</button>
                               <a className="text-action" href={googleMapsUrl(mapQuery(place), true, place.placeId)} target="_blank" rel="noopener noreferrer">
                                 길찾기 <ArrowUpRight size={14} aria-hidden="true" />
                               </a>
@@ -876,6 +874,7 @@ export function Itinerary({ user }: { user: User }) {
         )}
 
         {storageError && <p className="storage-notice" role="status">브라우저 저장소를 사용할 수 없어 변경 사항을 이 화면에서만 유지해요.</p>}
+        {sync.coverProblem && <p className="storage-notice" role="status">대표 사진을 서버에 저장하지 못했어요. 이 기기에 보관하고 다시 시도해요.</p>}
         {sync.problem && <p className="storage-notice" role="status">
           {sync.problem === "setup" ? "여행을 다른 기기에서 보려면 Supabase의 계정 여행 마이그레이션을 적용해 주세요."
             : "여행 동기화에 연결하지 못했어요. 연결이 돌아오면 다시 시도해요."}
@@ -908,8 +907,9 @@ export function Itinerary({ user }: { user: User }) {
 
       <dialog className={`schedule-dialog ${editor?.type === "search" ? "search-dialog" : ""}`} aria-labelledby="dialog-title" ref={dialog} onCancel={(event) => { event.preventDefault(); closeDialog(); }}>
         {editor?.type === "search" && trip ? (
-          <PlaceSearch trip={trip} onClose={() => setEditor(null)} onRemember={rememberSearch} onManual={(name) => {
+          <PlaceSearch trip={trip} onClose={() => setEditor(null)} onRemember={rememberSearch} onForget={forgetSearch} onManual={(name) => {
             setFormError("");
+            setPlaceAddress(null);
             setEditor({ type: "add", day: editor.day, name });
           }} onAdd={(place, details) => {
             if (place.placeId && details) {
@@ -963,7 +963,7 @@ export function Itinerary({ user }: { user: User }) {
               </div>
             ) : editor.type === "trip" || editor.type === "edit-trip" ? (
               <div className="dialog-fields">
-                <CoverField key={editor.type} trip={editor.type === "edit-trip" ? storedTrip : undefined} file={coverFile} onFile={setCoverFile} />
+                <CoverField key={editor.type} trip={editor.type === "edit-trip" ? storedTrip : undefined} accountId={user.id} file={coverFile} onFile={setCoverFile} />
                 <label>여행 이름<input name="name" required maxLength={80} placeholder="예: 도쿄 주말 여행" defaultValue={editor.type === "edit-trip" ? trip?.name : undefined} autoFocus /></label>
                 <TripDestination key={editor.type}
                   initialCity={editor.type === "edit-trip" ? trip?.city : ""}
@@ -988,9 +988,9 @@ export function Itinerary({ user }: { user: User }) {
             ) : editor.type === "add" ? (
               <div className="dialog-fields">
                 <label>장소 이름<input name="place" required maxLength={80} defaultValue={editor.name} autoFocus /></label>
+                <PlaceAddressField center={trip?.center} selected={placeAddress} onSelect={setPlaceAddress} />
                 <label>시작 시간 (선택)<input type="time" name="time" /></label>
                 <label>메모<textarea name="memo" rows={3} maxLength={500} /></label>
-                {coordinates()}
                 {formError && <p className="muted" role="alert">{formError}</p>}
                 <button type="button" className="text-action" onClick={() => setEditor({ type: "search", day: editor.day })}>장소 검색으로 돌아가기</button>
               </div>
@@ -998,7 +998,8 @@ export function Itinerary({ user }: { user: User }) {
               <div className="dialog-fields">
                 <p>{editingPlace?.name}</p>
                 <label>시작 시간 (선택)<input type="time" name="time" defaultValue={editingPlace?.time} autoFocus /></label>
-                {!editingPlace?.placeId && coordinates(editingPlace)}
+                {editingPlace && !editingPlace.placeId && <PlaceAddressField key={editingPlace.id}
+                  center={trip?.center} selected={placeAddress} onSelect={setPlaceAddress} />}
                 {formError && <p className="muted" role="alert">{formError}</p>}
               </div>
             ) : (
