@@ -85,6 +85,7 @@ export function Itinerary({ user }: { user: User }) {
   const [expandedDay, setExpandedDay] = useState<string | null>(null);
   const [activePlace, setActivePlace] = useState<string | null>(null);
   const [visiblePlace, setVisiblePlace] = useState<string | null>(null);
+  const [mapFocus, setMapFocus] = useState<string | null>(null);
   const [view, setView] = useState<View>("home");
   const [compactSchedule, setCompactSchedule] = useState(false);
   const [hideMobileMenu, setHideMobileMenu] = useState(false);
@@ -172,7 +173,7 @@ export function Itinerary({ user }: { user: User }) {
     const overview = scheduleOverview.current;
     let lastY = window.scrollY;
 
-    function selectVisibleDay() {
+    function selectVisibleDay(followScroll: boolean, compact: boolean) {
       const threshold = overview.getBoundingClientRect().bottom + 8;
       const current = days.findLast((day) => {
         const section = document.getElementById(day.id);
@@ -182,11 +183,14 @@ export function Itinerary({ user }: { user: User }) {
       setActiveDay(day?.id ?? "");
       const section = day && document.getElementById(day.id);
       const rows = section ? Array.from(section.querySelectorAll<HTMLElement>("[data-order-place] .place-row")) : [];
-      const row = rows.findLast((entry) => entry.getBoundingClientRect().top <= threshold) ?? rows[0];
-      setVisiblePlace(row?.closest<HTMLElement>("[data-order-place]")?.dataset.orderPlace ?? null);
+      const crossed = rows.findLast((entry) => entry.getBoundingClientRect().top <= threshold);
+      const row = crossed ?? rows[0];
+      const place = row?.closest<HTMLElement>("[data-order-place]")?.dataset.orderPlace ?? null;
+      setVisiblePlace(place);
+      if (followScroll) setMapFocus(compact && crossed ? place : null);
     }
 
-    function readScroll() {
+    function readScroll(followScroll = false) {
       const y = Math.max(0, window.scrollY);
       const compact = schedule.getBoundingClientRect().top <= 1;
       setCompactSchedule(compact);
@@ -194,15 +198,16 @@ export function Itinerary({ user }: { user: User }) {
         setHideMobileMenu(compact && y > lastY);
         lastY = y;
       }
-      if (!draggingPlace.current) selectVisibleDay();
+      if (!draggingPlace.current) selectVisibleDay(followScroll, compact);
     }
 
+    const onScroll = () => readScroll(true);
     readScroll();
-    window.addEventListener("scroll", readScroll, { passive: true });
-    const resize = new ResizeObserver(readScroll);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    const resize = new ResizeObserver(() => readScroll());
     resize.observe(overview);
     return () => {
-      window.removeEventListener("scroll", readScroll);
+      window.removeEventListener("scroll", onScroll);
       resize.disconnect();
     };
   }, [days, view]);
@@ -325,6 +330,7 @@ export function Itinerary({ user }: { user: User }) {
 
   function jumpToDay(id: string) {
     setActiveDay(id);
+    setMapFocus(null);
     setSwipedRow(null);
     const section = document.getElementById(id);
     const overview = scheduleOverview.current;
@@ -342,6 +348,7 @@ export function Itinerary({ user }: { user: User }) {
   const selectPin = useCallback((id: string) => {
     setActivePlace(id);
     setVisiblePlace(id);
+    setMapFocus(id);
     document.getElementById(`place-${id}`)?.focus();
   }, []);
 
@@ -349,6 +356,7 @@ export function Itinerary({ user }: { user: User }) {
     if (next === "home") setToday(new Date());
     setSwipedRow(null);
     setExpandedDay(null);
+    setMapFocus(null);
     setCompactSchedule(false);
     setHideMobileMenu(false);
     setView(next);
@@ -808,7 +816,7 @@ export function Itinerary({ user }: { user: User }) {
                   </button>
                 </div>
                 {mapIsExpanded ? <div className="map-surface" aria-hidden="true" />
-                  : <TripMap key={trip.id} places={mappedPlaces} selected={visiblePlace} onSelect={selectPin}
+                  : <TripMap key={trip.id} places={mappedPlaces} selected={visiblePlace} focusPlace={mapFocus} onSelect={selectPin}
                     city={trip.city} country={trip.country} center={trip.center} />}
                 <div className="map-caption">
                   <span className="map-caption-label"><span className="route-key" /> 방문 순서</span>
@@ -842,7 +850,12 @@ export function Itinerary({ user }: { user: User }) {
                             deleteLabel={`${place.name} 일정에서 삭제`} onDelete={() => removePlace(day, place, order)}>
                             <div className="place-row">
                               <button id={`place-${place.id}`} className="place-button" aria-keyshortcuts="Delete ArrowLeft" aria-pressed={activePlace === place.id}
-                                onClick={() => { setActivePlace(activePlace === place.id ? null : place.id); setVisiblePlace(place.id); setActiveDay(day.id); }}>
+                                onClick={() => {
+                                  setActivePlace(activePlace === place.id ? null : place.id);
+                                  setVisiblePlace(place.id);
+                                  setMapFocus(place.id);
+                                  setActiveDay(day.id);
+                                }}>
                                 <span className="place-marker"><span className="place-number">{order + 1}</span>
                                   {place.time && <time className="place-time">{place.time}</time>}</span>
                                 <span className="place-copy"><strong>{placeName(place, resolved)}</strong>

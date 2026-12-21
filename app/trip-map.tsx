@@ -14,9 +14,10 @@ function loadMaps() {
   return sdk;
 }
 
-export function TripMap({ places, selected, onSelect, city, country, center, expanded = false }: {
+export function TripMap({ places, selected, focusPlace, onSelect, city, country, center, expanded = false }: {
   places: Place[];
   selected: string | null;
+  focusPlace?: string | null;
   onSelect: (id: string) => void;
   city: string;
   country: string;
@@ -26,6 +27,7 @@ export function TripMap({ places, selected, onSelect, city, country, center, exp
   const container = useRef<HTMLDivElement>(null);
   const renderedMap = useRef<google.maps.Map | null>(null);
   const fittedRoute = useRef<string>(undefined);
+  const overviewCenter = useRef<google.maps.LatLng>(undefined);
   const overlays = useRef<Array<{ marker: google.maps.marker.AdvancedMarkerElement; pin: HTMLSpanElement; place: Place }>>([]);
   const [libraries, setLibraries] = useState<[google.maps.MapsLibrary, google.maps.MarkerLibrary]>();
   const [failed, setFailed] = useState(false);
@@ -102,6 +104,7 @@ export function TripMap({ places, selected, onSelect, city, country, center, exp
     const view = route.length ? JSON.stringify(route) : JSON.stringify(mapCenter);
     if (view !== fittedRoute.current) {
       fittedRoute.current = view;
+      overviewCenter.current = undefined;
       const padding = Math.min(44, Math.floor((container.current?.clientHeight || 220) / 5));
       if (route.length > 1 && !bounds.getNorthEast().equals(bounds.getSouthWest())) map.fitBounds(bounds, padding);
       else {
@@ -125,6 +128,26 @@ export function TripMap({ places, selected, onSelect, city, country, center, exp
       marker.zIndex = active ? 10 : null;
     }
   }, [selected, places, libraries, failed]);
+
+  const focus = focusPlace ? places.find((place) => place.id === focusPlace)?.position : undefined;
+  useEffect(() => {
+    const map = renderedMap.current;
+    if (!map || failed) return;
+    if (!focus) {
+      if (!focusPlace && overviewCenter.current) {
+        map.panTo(overviewCenter.current);
+        overviewCenter.current = undefined;
+      }
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      overviewCenter.current ??= map.getCenter();
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) map.setCenter(focus);
+      else map.panTo(focus);
+    }, 110);
+    return () => window.clearTimeout(timer);
+  }, [focus, focusPlace, libraries, failed]);
 
   const fallback = !hasMapsKey || failed || !mapCenter;
 
