@@ -749,7 +749,7 @@ export function Itinerary({ user }: { user: User }) {
 
       <main className="shell">
         {trip && view !== "home" && view !== "more" && <header className="trip-head">
-          <div style={{paddingBottom: 4}}>
+          <div style={{gap: 4}}>
             <h2>{trip.name}</h2>
             <p>{tripDates(trip)} <span aria-hidden="true">·</span> {[trip.city, trip.country].filter(Boolean).join(", ")}</p>
           </div>
