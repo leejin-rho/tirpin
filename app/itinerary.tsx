@@ -13,7 +13,7 @@ import { SwipeReveal } from "./swipe-reveal";
 import { CoverField, TripCover } from "./trip-cover";
 import { deleteTripCover, writeTripCover } from "./trip-covers";
 import { resolveDestination, TripDestination, type CitySelection, type Destination } from "./trip-destination";
-import { createShare, joinShare, mergeShared, signOut, tripSnapshot, useSharedSync, type SharedData } from "./trip-sharing";
+import { isGuest, mergeShared, signOut, tripSnapshot, useAccountTrips } from "./trip-sharing";
 import { validInvite } from "./invite-link";
 
 type Editor =
@@ -84,20 +84,8 @@ export function Itinerary({ user }: { user: User }) {
   const mapPanel = useRef<HTMLElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const focusAfter = useRef<string | null>(null);
-  const deletedCovers = useRef<string[]>([]);
-
-  const applySharedData = useCallback((id: string, data: SharedData, sent?: string) => {
-    setWorkspace((current) => ({
-      ...current,
-      trips: current.trips.map((item) => {
-        if (item.id !== id || !item.shared || item.shared.id !== data.id || data.version < item.shared.version) return item;
-        if (!sent && item.shared.dirty) return item;
-        const changedAgain = sent !== undefined && JSON.stringify(tripSnapshot(item)) !== sent;
-        return mergeShared(item, data, item.shared.accountId, changedAgain, changedAgain);
-      }),
-    }));
-  }, []);
-  const sync = useSharedSync(storedTrip, user.id, applySharedData);
+  const sync = useAccountTrips(workspace, setWorkspace, user.id, ready);
+  const tripConflict = storedTrip?.shared && sync.conflicts.has(storedTrip.shared.id);
 
   useEffect(() => {
     try {
@@ -122,7 +110,6 @@ export function Itinerary({ user }: { user: User }) {
     if (!ready) return;
     try {
       localStorage.setItem(workspaceKey(user.id), JSON.stringify(workspace));
-      for (const id of deletedCovers.current.splice(0)) void deleteTripCover(id).catch(() => {});
     } catch {
       setStorageError(true);
     }
@@ -319,11 +306,11 @@ export function Itinerary({ user }: { user: User }) {
     window.scrollTo({ top: 0 });
   }
 
-  function openTrip(next: Trip, created = false) {
-    setWorkspace((current) => ({
-      recentId: next.id,
-      trips: created ? [...current.trips, next] : current.trips.map((item) => item.id === next.id ? next : item),
-    }));
+  function openTrip(next: Trip) {
+    setWorkspace((current) => {
+      const existing = current.trips.find((item) => item.id === next.id || (next.shared && item.shared?.id === next.shared.id));
+      return { recentId: existing?.id ?? next.id, trips: existing ? current.trips : [...current.trips, next] };
+    });
     setActiveDay(next.days[0].id);
     setActivePlace(null);
     setEditor(null);
@@ -375,18 +362,13 @@ export function Itinerary({ user }: { user: User }) {
     setFormError("");
     try {
       if (inviteKey) {
-        const data = await joinShare(inviteKey);
-        const existing = workspace.trips.find((item) => item.shared?.id === data.id && item.shared.accountId === user.id);
-        if (existing) openTrip(existing.shared?.dirty ? existing : mergeShared(existing, data, user.id));
-        else openTrip(mergeShared({ ...data.snapshot, id: crypto.randomUUID() }, data, user.id), true);
+        const data = await sync.join(inviteKey);
+        openTrip(mergeShared({ id: data.id }, data, user.id));
         const url = new URL(window.location.href);
         url.searchParams.delete("invite");
         window.history.replaceState(window.history.state, "", url);
       } else if (storedTrip) {
-        const data = await createShare(storedTrip);
-        updateTrip((item) => mergeShared(item, data, user.id,
-          JSON.stringify(tripSnapshot(item)) !== JSON.stringify(tripSnapshot(storedTrip)),
-          JSON.stringify(tripSnapshot(item)) !== JSON.stringify(tripSnapshot(storedTrip))));
+        await sync.publish(storedTrip);
       }
     } catch (error) {
       const code = (error as { code?: string } | null)?.code;
@@ -414,35 +396,33 @@ export function Itinerary({ user }: { user: User }) {
     }
   }
 
-  async function loadSharedChanges() {
-    const data = await sync.reload();
-    if (!data) return;
-    setWorkspace((current) => ({
-      ...current, trips: current.trips.map((item) => item.id === storedTrip?.id && item.shared?.id === data.id
-        ? mergeShared(item, data, user.id) : item),
-    }));
-    sync.clear();
-  }
-
   function confirmTripDeletion(target: Trip, trigger: string) {
+    setFormError("");
     focusAfter.current = trigger;
     setEditor({ type: "delete-trip", id: target.id });
   }
 
-  function deleteTrip(target: Trip) {
-    const trips = workspace.trips.filter((item) => item.id !== target.id);
-    const next = trips.find((item) => item.id === workspace.recentId) ?? trips[0];
-    if (target.coverUpload) deletedCovers.current.push(target.id);
-    setWorkspace({ trips, recentId: next?.id ?? null });
+  async function deleteTrip(target: Trip) {
+    setSavingTrip(true);
+    setFormError("");
+    try {
+      await sync.remove(target);
+    } catch {
+      setFormError("여행 목록을 변경하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.");
+      return;
+    } finally {
+      setSavingTrip(false);
+    }
+    if (target.coverUpload) void deleteTripCover(target.id).catch(() => {});
     if (target.id === storedTrip?.id) {
-      setActiveDay(next?.days[0].id ?? "");
+      setActiveDay("");
       setActivePlace(null);
       setSwipedRow(null);
     }
     if (removed?.tripId === target.id) setRemoved(null);
-    focusAfter.current = next ? `open-trip-${next.id}` : "new-trip";
+    focusAfter.current = "new-trip";
     setEditor(null);
-    setAnnouncement(`${target.name} 여행을 삭제했어요.`);
+    setAnnouncement(isGuest(target) ? `${target.name} 여행에서 나갔어요.` : `${target.name} 여행을 삭제했어요.`);
     changeView("home");
   }
 
@@ -500,7 +480,7 @@ export function Itinerary({ user }: { user: User }) {
     event.preventDefault();
     if (!editor || editor.type === "search" || editor.type === "share" || editor.type === "join" || savingTrip) return;
     if (editor.type === "delete-trip") {
-      if (deletingTrip) deleteTrip(deletingTrip);
+      if (deletingTrip) await deleteTrip(deletingTrip);
       return;
     }
     if (editor.type === "move") {
@@ -541,7 +521,10 @@ export function Itinerary({ user }: { user: User }) {
           setSavingTrip(false);
         }
       }
-      if (editor.type === "trip") openTrip(updated, true);
+      if (editor.type === "trip") {
+        openTrip(updated);
+        void sync.publish(updated).catch(() => {});
+      }
       else {
         updateTrip(() => updated);
         if (!updated.days.some((day) => day.id === activeDay)) setActiveDay(updated.days[0].id);
@@ -705,7 +688,7 @@ export function Itinerary({ user }: { user: User }) {
               <Pencil size={15} aria-hidden="true" /> 여행 수정
             </button>
             <button id="trip-companion" type="button" className="text-action" onClick={openShare}>
-              <Users size={16} aria-hidden="true" /> {trip.shared ? `일행 ${trip.shared.members.length}명` : "일행 초대"}
+              <Users size={16} aria-hidden="true" /> {trip.shared && trip.shared.members.length > 1 ? `일행 ${trip.shared.members.length}명` : "일행 초대"}
             </button>
           </div>
         </header>}
@@ -715,11 +698,13 @@ export function Itinerary({ user }: { user: User }) {
             <section className="trips-home" aria-labelledby="trip-list-title">
               <div className="trips-home-header">
                 <h1 id="trip-list-title">여행 일정</h1>
-                <button id="new-trip" className="text-action new-trip-action" onClick={() => openTripForm()}>
+                <button id="new-trip" className="text-action new-trip-action" disabled={!ready} onClick={() => openTripForm()}>
                   <Plus size={17} aria-hidden="true" /> 새 여행
                 </button>
               </div>
-              {ready && workspace.trips.length === 0 && <p className="muted trip-empty">아직 여행이 없어요. 새 여행을 만들어 일정을 시작하세요.</p>}
+              {workspace.trips.length === 0 && !sync.problem && <p className="muted trip-empty">
+                {sync.loading ? "여행을 불러오는 중이에요." : "아직 여행이 없어요. 새 여행을 만들어 일정을 시작하세요."}
+              </p>}
               <ul className="trip-list">
                 {workspace.trips.toSorted((a, b) => Number(b.id === workspace.recentId) - Number(a.id === workspace.recentId)).map((item) => (
                   <li className="trip-list-item" key={item.id}>
@@ -891,16 +876,16 @@ export function Itinerary({ user }: { user: User }) {
         )}
 
         {storageError && <p className="storage-notice" role="status">브라우저 저장소를 사용할 수 없어 변경 사항을 이 화면에서만 유지해요.</p>}
-        {view !== "home" && view !== "more" && sync.problem && (
+        {sync.problem && <p className="storage-notice" role="status">
+          {sync.problem === "setup" ? "여행을 다른 기기에서 보려면 Supabase의 계정 여행 마이그레이션을 적용해 주세요."
+            : "여행 동기화에 연결하지 못했어요. 연결이 돌아오면 다시 시도해요."}
+        </p>}
+        {view === "schedule" && storedTrip && tripConflict && (
           <div className="undo-toast" role="status">
-            {sync.problem === "conflict" ? (
-              <>
-                <span>다른 멤버가 먼저 수정했어요. 공동 일정을 불러오면 이 기기의 미동기화 변경이 대체돼요.</span>
-                <button type="button" className="text-action" disabled={sync.refreshing} onClick={() => void loadSharedChanges()}>
-                  공동 일정 불러오기
-                </button>
-              </>
-            ) : <span>연결이 돌아오면 공동 일정을 다시 동기화해요.</span>}
+            <span>다른 기기에서 여행을 먼저 수정했어요. 최신 일정을 불러오면 이 기기의 미동기화 변경이 대체돼요.</span>
+            <button type="button" className="text-action" disabled={sync.refreshing} onClick={() => void sync.reload(storedTrip)}>
+              최신 일정 불러오기
+            </button>
           </div>
         )}
         <p className="sr-only" role="status">{announcement}</p>
@@ -966,13 +951,15 @@ export function Itinerary({ user }: { user: User }) {
         ) : editor && editor.type !== "search" && (
           <form onSubmit={submitEditor}>
             <div className="dialog-head">
-              <h2 id="dialog-title">{editorTitles[editor.type]}</h2>
+              <h2 id="dialog-title">{editor.type === "delete-trip" && isGuest(deletingTrip) ? "여행 나가기" : editorTitles[editor.type]}</h2>
               <button type="button" className="icon-button" disabled={savingTrip} onClick={() => setEditor(null)} aria-label="닫기"><X size={20} aria-hidden="true" /></button>
             </div>
             {editor.type === "delete-trip" ? (
               <div className="dialog-fields">
                 <strong>{deletingTrip?.name}</strong>
-                <p className="muted">이 여행의 일정, 메모, 저장한 장소가 이 브라우저에서 삭제돼요.</p>
+                <p className="muted">{isGuest(deletingTrip) ? "내 계정의 여행 목록에서 사라져요. 여행을 만든 사람은 계속 볼 수 있어요."
+                  : "모든 기기와 참여자의 여행 목록에서 삭제돼요."}</p>
+                {formError && <p className="muted" role="alert">{formError}</p>}
               </div>
             ) : editor.type === "trip" || editor.type === "edit-trip" ? (
               <div className="dialog-fields">
@@ -1038,11 +1025,11 @@ export function Itinerary({ user }: { user: User }) {
             <div className="dialog-actions">
               {editor.type === "edit-trip" && storedTrip && (
                 <button type="button" className="text-action text-danger trip-dialog-delete" disabled={savingTrip}
-                  onClick={() => confirmTripDeletion(storedTrip, "edit-trip")}>여행 삭제</button>
+                  onClick={() => confirmTripDeletion(storedTrip, "edit-trip")}>{isGuest(storedTrip) ? "여행 나가기" : "여행 삭제"}</button>
               )}
               <button className="text-action" type="button" disabled={savingTrip} autoFocus={editor.type === "delete-trip"} onClick={() => setEditor(null)}>취소</button>
               <button className={`text-action ${editor.type === "delete-trip" ? "text-danger" : ""}`} type="submit" disabled={savingTrip}>
-                {savingTrip ? "저장 중…" : { add: "일정에 추가", move: "이동", memo: "저장", details: "저장", trip: "여행 만들기", "edit-trip": "저장", "delete-trip": "여행 삭제" }[editor.type]}
+                {savingTrip ? "저장 중…" : { add: "일정에 추가", move: "이동", memo: "저장", details: "저장", trip: "여행 만들기", "edit-trip": "저장", "delete-trip": isGuest(deletingTrip) ? "여행 나가기" : "여행 삭제" }[editor.type]}
               </button>
             </div>
           </form>
