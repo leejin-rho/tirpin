@@ -6,7 +6,7 @@ import Image from "next/image";
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createTrip, dateLabel, googleDirectionsUrl, googleMapsUrl, initialWorkspace, mapQuery, movePlace, readWorkspace, reviseTrip, tripDates, tripStatus, type Coordinates, type Place, type Trip, type TripDay, workspaceKey } from "./trip";
 import { hasMapsKey, loadGoogleLibrary } from "./google-maps";
-import { formatDistance, segmentKey, straightDistance, useRouteDistances, type Mode } from "./distances";
+import { formatDistance, straightDistance, type Mode } from "./distances";
 import { PlaceSearch } from "./place-search";
 import { classifyPlace, placeCategoryLabel } from "./place-category";
 import { PlaceAddressField, type PlaceAddress } from "./place-address";
@@ -244,7 +244,6 @@ export function Itinerary({ user }: { user: User }) {
   }, [editor, days]);
 
   const currentDay = days.find((day) => day.id === activeDay) ?? days[0];
-  const currentPlaces = currentDay?.places ?? emptyPlaces;
   const mapDay = (mapIsExpanded ? days.find((day) => day.id === expandedDay) : undefined) ?? currentDay;
   const mapPlaces = mapDay?.places ?? emptyPlaces;
   const editedPlaceId = editor?.type === "memo" || editor?.type === "details" ? editor.id : null;
@@ -259,7 +258,6 @@ export function Itinerary({ user }: { user: User }) {
     return position ? { ...place, position } : place;
   }), [mapPlaces, locations]);
   const mapCenter = trip?.center ?? days.flatMap((day) => day.places).find((place) => place.position)?.position;
-  const routeDistances = useRouteDistances(currentPlaces, mode, hasMapsKey && onItinerary && !mapIsExpanded);
 
   useEffect(() => {
     if (!onItinerary || !hasMapsKey || placesQuotaReached) return;
@@ -715,18 +713,16 @@ export function Itinerary({ user }: { user: User }) {
   }
 
   function segment(from: Place, to: Place) {
-    const actual = routeDistances[segmentKey(from, to, mode)];
     const locate = (place: Place) => place.position ?? (place.placeId ? locations[place.placeId] ?? undefined : undefined);
-    const distance = actual ?? straightDistance(locate(from), locate(to));
+    const distance = straightDistance(locate(from), locate(to));
     const directions = googleDirectionsUrl(from, to, mode === "WALKING" ? "walking" : "driving");
-    const label = actual != null ? (mode === "WALKING" ? "도보" : "자동차") : "직선";
     const distanceText = distance === null ? null : formatDistance(distance);
     return (
       <div className="schedule-segment">
         <a href={directions} target="_blank" rel="noopener noreferrer" className="text-action segment-distance"
-          aria-label={`${from.name}에서 ${to.name}까지 ${distanceText ? `${label} ${distanceText}` : "거리 확인"} · Google Maps 길찾기`}>
+          aria-label={`${from.name}에서 ${to.name}까지 ${distanceText ? `직선 ${distanceText}` : "거리 확인"} · Google Maps 길찾기`}>
           <strong className="segment-value">{distanceText ?? "–"}</strong>
-          {!distanceText || actual != null ? <span className="segment-kind">{distanceText ? label : "거리 확인"}</span> : null}
+          {!distanceText && <span className="segment-kind">거리 확인</span>}
         </a>
       </div>
     );
