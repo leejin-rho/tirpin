@@ -105,6 +105,7 @@ export function Itinerary({ user }: { user: User }) {
   const expandedTabs = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const focusAfter = useRef<string | null>(null);
+  const scrollToAddedPlace = useRef(false);
   const requestedPlaces = useRef(new Set<string>());
   const sync = useAccountTrips(workspace, setWorkspace, user.id, ready);
   const tripConflict = storedTrip?.shared && sync.conflicts.has(storedTrip.shared.id);
@@ -239,7 +240,16 @@ export function Itinerary({ user }: { user: User }) {
     if (!editor && focusAfter.current) {
       const id = focusAfter.current;
       focusAfter.current = null;
-      document.getElementById(id)?.focus();
+      const target = document.getElementById(id);
+      const shouldScroll = scrollToAddedPlace.current;
+      scrollToAddedPlace.current = false;
+      const overview = scheduleOverview.current;
+      if (shouldScroll && target && overview) {
+        target.focus({ preventScroll: true });
+        window.scrollTo({ top: window.scrollY + target.getBoundingClientRect().top - overview.offsetHeight - 8 });
+      } else {
+        target?.focus();
+      }
     }
   }, [editor, days]);
 
@@ -325,6 +335,7 @@ export function Itinerary({ user }: { user: User }) {
     setActiveDay(dayId);
     setActivePlace(null);
     focusAfter.current = `place-${place.id}`;
+    scrollToAddedPlace.current = true;
     setEditor(null);
     setAnnouncement(`${place.name} 장소를 추가했어요.`);
   }

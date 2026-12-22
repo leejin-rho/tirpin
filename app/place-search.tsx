@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, Clock3, MapPin, Plus, Search, X } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Clock3, MapPin, Plus, Search, X } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import { hasMapsKey } from "./google-maps";
 import { classifyPlace, classifyPlaceSearch, placeCategoryLabel } from "./place-category";
@@ -186,16 +186,22 @@ export function PlaceSearch({ trip, savedPlaces, onClose, onRemember, onForget, 
             </>
           )}
           {savedPlaces.length > 0 && (
-            <select className="saved-place-select" aria-label="저장한 장소 선택" value=""
-              onChange={(event) => {
-                const place = savedPlaces.find((item) => item.id === event.target.value);
-                if (place) onAddSaved(place);
-              }}>
-              <option value="" disabled>저장한 장소 선택</option>
-              {savedPlaces.map((place) => (
-                <option key={place.id} value={place.id}>{place.name}</option>
-              ))}
-            </select>
+            <section className="saved-place-field" aria-labelledby="saved-place-title">
+              <h3 id="saved-place-title">저장한 장소 추가</h3>
+              <details className="saved-place-select">
+                <summary>장소 선택 <ChevronDown size={16} aria-hidden="true" /></summary>
+                <ul aria-label="저장한 장소">
+                  {savedPlaces.map((place) => (
+                    <li key={place.id}>
+                      <button type="button" className="text-action" title={place.name}
+                        onClick={() => onAddSaved(place)}>
+                        {place.name}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </section>
           )}
           <button type="button" className="text-action manual-place" onClick={() => { onRemember(term); onManual(term); }}>
             <Plus size={17} aria-hidden="true" /> 내 장소 추가
