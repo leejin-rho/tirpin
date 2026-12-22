@@ -1014,13 +1014,19 @@ export function Itinerary({ user }: { user: User }) {
 
       <dialog className={`schedule-dialog ${editor?.type === "search" ? "search-dialog" : ""}`} aria-labelledby="dialog-title" ref={dialog} onCancel={(event) => { event.preventDefault(); closeDialog(); }}>
         {editor?.type === "search" && trip ? (
-          <PlaceSearch trip={trip} onClose={() => setEditor(null)} onRemember={rememberSearch} onForget={forgetSearch} onManual={(name) => {
+          <PlaceSearch trip={trip} savedPlaces={bookmarked} onClose={() => setEditor(null)} onRemember={rememberSearch} onForget={forgetSearch} onManual={(name) => {
             setFormError("");
             setPlaceAddress(null);
             setEditor({ type: "add", day: editor.day, name });
           }} onAdd={(place) => {
             if (place.placeId && !place.position) requestedPlaces.current.add(place.placeId);
             appendPlace(editor.day, place);
+          }} onAddSaved={(place) => {
+            const { name, category, searchCategory, placeId, custom, address, query, position } = place;
+            appendPlace(editor.day, {
+              id: crypto.randomUUID(), name, category, searchCategory, placeId, custom, address, query, position,
+              time: "", note: "",
+            });
           }} />
         ) : editor?.type === "share" || editor?.type === "join" ? (
           <>

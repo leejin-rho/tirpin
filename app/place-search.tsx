@@ -20,19 +20,24 @@ type Candidate = {
 
 const ignorePin = () => {};
 
-export function PlaceSearch({ trip, onClose, onRemember, onForget, onManual, onAdd }: {
+export function PlaceSearch({ trip, savedPlaces, onClose, onRemember, onForget, onManual, onAdd, onAddSaved }: {
   trip: Trip;
+  savedPlaces: Place[];
   onClose: () => void;
   onRemember: (query: string) => void;
   onForget: (query: string) => void;
   onManual: (query: string) => void;
   onAdd: (place: Place) => void;
+  onAddSaved: (place: Place) => void;
 }) {
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<{ candidate: Candidate; details?: PlaceDetails; pending: boolean }>();
   const pickRequest = useRef(0);
   const term = query.trim();
   const enough = term.length >= 2;
+  const searchText = term.toLocaleLowerCase();
+  const savedMatches = savedPlaces.filter((place) =>
+    [place.name, place.address].some((field) => field?.toLocaleLowerCase().includes(searchText)));
   const { matches, clear, finish } = usePlaceSuggestions(term, trip.center, !selection);
   const loading = enough && hasMapsKey && !matches && !selection;
   const localMatches: Candidate[] = enough && (!hasMapsKey || matches?.failed) ? Array.from(new Map(
@@ -141,21 +146,41 @@ export function PlaceSearch({ trip, onClose, onRemember, onForget, onManual, onA
         </form>
       ) : (
         <div className="search-results">
+          {savedMatches.length > 0 && (
+            <>
+              <h3 id="saved-place-options">저장한 장소</h3>
+              <ul className="saved-place-options" aria-labelledby="saved-place-options">
+                {savedMatches.map((place) => (
+                  <li key={place.id}>
+                    <button type="button" className="search-result saved-place-option"
+                      onClick={() => onAddSaved(place)} aria-label={`${place.name} 일정에 추가`}>
+                      <MapPin size={17} aria-hidden="true" />
+                      <span><strong>{place.name}</strong><small>{placeCategoryLabel(place)}</small></span>
+                      <Plus size={16} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           {!term && !!trip.searches?.length && (
             <>
               <h3>최근 검색</h3>
-              <ul>{trip.searches.map((item) => (
-                <li className="recent-search-row" key={item}>
-                  <button type="button" className="search-result" onClick={() => { changeQuery(item); onRemember(item); }}>
-                    <Clock3 size={16} aria-hidden="true" /><span>{item}</span>
-                  </button>
-                  <button type="button" className="icon-button recent-search-remove" aria-label={`${item} 검색 기록 삭제`}
-                    onClick={() => {
-                      onForget(item);
-                      document.getElementById("place-search-query")?.focus();
-                    }}><X size={16} aria-hidden="true" /></button>
-                </li>
-              ))}</ul>
+              <ul className="recent-searches" aria-label="최근 검색">
+                {trip.searches.map((item) => (
+                  <li className="recent-search-chip" key={item}>
+                    <button type="button" className="recent-search-term" title={item}
+                      onClick={() => { changeQuery(item); onRemember(item); }}>
+                      <Clock3 size={14} aria-hidden="true" /><span>{item}</span>
+                    </button>
+                    <button type="button" className="icon-button recent-search-remove" aria-label={`${item} 검색 기록 삭제`}
+                      onClick={() => {
+                        onForget(item);
+                        document.getElementById("place-search-query")?.focus();
+                      }}><X size={14} aria-hidden="true" /></button>
+                  </li>
+                ))}
+              </ul>
             </>
           )}
           {loading && <p className="muted" role="status">장소를 검색하고 있어요.</p>}
