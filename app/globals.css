@@ -397,9 +397,19 @@ body:has(.expanded-map[open]) { overflow: hidden; }
   font-size: 13px;
 }
 .search-result:is(:hover, :focus-visible) { background: var(--pink-soft); }
-.search-results .saved-place-options { max-height: 138px; overflow-y: auto; }
-.saved-place-option { grid-template-columns: 20px minmax(0, 1fr) 16px; }
-.saved-place-option strong { overflow-wrap: anywhere; }
+.saved-place-select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  margin-block: 12px 6px;
+  padding-inline: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--page);
+  color: var(--ink);
+  font-size: 16px;
+}
 .search-results .recent-searches {
   display: flex;
   flex-wrap: wrap;

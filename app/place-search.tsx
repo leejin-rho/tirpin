@@ -35,9 +35,6 @@ export function PlaceSearch({ trip, savedPlaces, onClose, onRemember, onForget, 
   const pickRequest = useRef(0);
   const term = query.trim();
   const enough = term.length >= 2;
-  const searchText = term.toLocaleLowerCase();
-  const savedMatches = savedPlaces.filter((place) =>
-    [place.name, place.address].some((field) => field?.toLocaleLowerCase().includes(searchText)));
   const { matches, clear, finish } = usePlaceSuggestions(term, trip.center, !selection);
   const loading = enough && hasMapsKey && !matches && !selection;
   const localMatches: Candidate[] = enough && (!hasMapsKey || matches?.failed) ? Array.from(new Map(
@@ -146,23 +143,6 @@ export function PlaceSearch({ trip, savedPlaces, onClose, onRemember, onForget, 
         </form>
       ) : (
         <div className="search-results">
-          {savedMatches.length > 0 && (
-            <>
-              <h3 id="saved-place-options">저장한 장소</h3>
-              <ul className="saved-place-options" aria-labelledby="saved-place-options">
-                {savedMatches.map((place) => (
-                  <li key={place.id}>
-                    <button type="button" className="search-result saved-place-option"
-                      onClick={() => onAddSaved(place)} aria-label={`${place.name} 일정에 추가`}>
-                      <MapPin size={17} aria-hidden="true" />
-                      <span><strong>{place.name}</strong><small>{placeCategoryLabel(place)}</small></span>
-                      <Plus size={16} aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
           {!term && !!trip.searches?.length && (
             <>
               <h3>최근 검색</h3>
@@ -204,6 +184,18 @@ export function PlaceSearch({ trip, savedPlaces, onClose, onRemember, onForget, 
                 : results.length === 0 ? <p className="muted" role="status">일치하는 장소가 없어요.</p> : null}
               {matches?.predictions.length ? <p className="search-attribution">Google Maps</p> : null}
             </>
+          )}
+          {savedPlaces.length > 0 && (
+            <select className="saved-place-select" aria-label="저장한 장소 선택" value=""
+              onChange={(event) => {
+                const place = savedPlaces.find((item) => item.id === event.target.value);
+                if (place) onAddSaved(place);
+              }}>
+              <option value="" disabled>저장한 장소 선택</option>
+              {savedPlaces.map((place) => (
+                <option key={place.id} value={place.id}>{place.name}</option>
+              ))}
+            </select>
           )}
           <button type="button" className="text-action manual-place" onClick={() => { onRemember(term); onManual(term); }}>
             <Plus size={17} aria-hidden="true" /> 내 장소 추가
